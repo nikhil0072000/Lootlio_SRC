@@ -32,5 +32,31 @@ namespace Playlio.Auth.Editor
         {
             return Application.isPlaying && PlaylioAuth.Service != null && PlaylioAuth.Service.IsSignedIn;
         }
+
+        private const string PickerItem = "Playlio/Profiles/Show Profile Picker (Play Mode)";
+        private const string ResetProfilesItem = "Playlio/Profiles/Reset Mock Profiles";
+
+        [MenuItem(PickerItem)]
+        private static void ShowPicker()
+        {
+            PlaylioProfiles.ShowPicker();
+        }
+
+        [MenuItem(PickerItem, true)]
+        private static bool CanShowPicker()
+        {
+            return Application.isPlaying && PlaylioProfiles.Enabled;
+        }
+
+        [MenuItem(ResetProfilesItem)]
+        private static void ResetProfiles()
+        {
+            if (!EditorUtility.DisplayDialog("Reset mock profiles",
+                    "Delete every profile stored on this computer (mock mode and guests)?", "Reset", "Cancel"))
+                return;
+
+            Playlio.Profiles.MockProfileBackend.ResetAll();
+            Debug.Log("[Playlio] Mock profiles deleted. Press Play again to start fresh.");
+        }
     }
 }

@@ -31,8 +31,12 @@ namespace GeoAds
         [SerializeField] private Button claimButton;
 
         [Header("Text")]
-        [Tooltip("Show only the offer/deal text (e.g. \"20% OFF\"); title, description, category and distance are hidden.")]
-        [SerializeField] private bool dealTextOnly = true;
+        [Tooltip("Minimal card: only the title, the business logo, the product picture and the Claim button. "
+            + "Deal text, description, category, distance and the server's button caption are hidden.")]
+        [UnityEngine.Serialization.FormerlySerializedAs("dealTextOnly")]
+        [SerializeField] private bool minimalCard = true;
+
+        private bool warnedMissingTitle;
 
         [Header("Legacy")]
         [SerializeField] private bool usePlaceholderColor;
@@ -155,9 +159,9 @@ namespace GeoAds
             if (offer == null)
                 return;
 
-            if (dealTextOnly)
+            if (minimalCard)
             {
-                ApplyDealTextOnly();
+                ApplyMinimalText();
                 return;
             }
 
@@ -189,31 +193,33 @@ namespace GeoAds
         }
 
         /// <summary>
-        /// Deal-only mode: the card shows just the offer/deal text (coupon discount, else the title).
-        /// The other labels are emptied and their text components turned off.
+        /// Minimal card: only the title text. Deal, description, category and distance labels
+        /// are emptied and turned off. The Claim button keeps the prefab's own caption
+        /// (offer.ctaText is ignored). Logo and product images are bound in Bind() as before.
         /// </summary>
-        private void ApplyDealTextOnly()
+        private void ApplyMinimalText()
         {
-            string deal = offer.coupon != null && !string.IsNullOrEmpty(offer.coupon.discountText)
-                ? offer.coupon.discountText
-                : (offer.title ?? string.Empty);
-
-            TextMeshProUGUI dealLabel = discountLabel != null ? discountLabel : titleLabel;
-            if (dealLabel != null)
+            if (titleLabel != null)
             {
-                SetLabelVisible(dealLabel, true);
-                dealLabel.text = deal;
+                SetLabelVisible(titleLabel, true);
+                titleLabel.text = offer.title ?? string.Empty;
+            }
+            else if (!warnedMissingTitle)
+            {
+                warnedMissingTitle = true;
+                Debug.LogWarning("[GeoAds] card '" + name + "' has no Title Label assigned - the offer title cannot be shown. "
+                    + "Assign it in the GeoAdCarousel prefab (Geo Ad Card > Prefab labels > Title Label).", this);
             }
 
-            HideUnlessDeal(titleLabel, dealLabel);
-            HideUnlessDeal(descLabel, dealLabel);
-            HideUnlessDeal(categoryLabel, dealLabel);
-            HideUnlessDeal(distanceLabel, dealLabel);
+            HideLabel(descLabel);
+            HideLabel(discountLabel);
+            HideLabel(categoryLabel);
+            HideLabel(distanceLabel);
         }
 
-        private static void HideUnlessDeal(TextMeshProUGUI label, TextMeshProUGUI dealLabel)
+        private void HideLabel(TextMeshProUGUI label)
         {
-            if (label == null || label == dealLabel)
+            if (label == null || label == titleLabel || label == ctaLabel)
                 return;
             label.text = string.Empty;
             SetLabelVisible(label, false);

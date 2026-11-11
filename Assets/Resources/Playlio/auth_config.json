@@ -12,5 +12,14 @@
   "mock": {
     "delaySeconds": 0.6,
     "simulateOffline": false
+  },
+  "profiles": {
+    "enabled": true,
+    "maxProfiles": 5,
+    "showPickerOnLaunch": true,
+    "list": "/api/mobile/players",
+    "create": "/api/mobile/players",
+    "update": "/api/mobile/players/{id}",
+    "remove": "/api/mobile/players/{id}"
   }
 }

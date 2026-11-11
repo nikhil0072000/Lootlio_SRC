@@ -172,17 +172,28 @@ namespace GeoAds
         /// <summary>Location + live feed, mock fallback, stale cache as last resort.</summary>
         private IEnumerator Fetch(Action<GeoAdResponse> onDone)
         {
-            // location (mocked in editor/mock); no location -> 0,0 is sent
+            // location from Resources/GeoAds/location_config.json (mock or live), independent of
+            // useMock (which only picks the mock AD feed); no location -> nothing is sent
             double lat = 0d;
             double lng = 0d;
-            yield return GeoLocationProvider.GetLocation(useMock, result =>
+            string locationSource = "none";
+            yield return GeoLocationProvider.GetLocation(result =>
             {
                 if (result.hasLocation)
                 {
                     lat = result.latitude;
                     lng = result.longitude;
+                    locationSource = result.source;
+                }
+                else
+                {
+                    locationSource = "none (" + result.error + ")";
                 }
             });
+
+            Debug.Log(string.Format(System.Globalization.CultureInfo.InvariantCulture,
+                "[GeoAds] location {0} {1},{2} -> {3}", locationSource, lat, lng,
+                useMock ? "bundled mock ads (no server call)" : apiUrl + " (lat/lng/radius sent)"));
 
             IGeoAdSource primary = useMock
                 ? (IGeoAdSource)new GeoMockAdSource()
