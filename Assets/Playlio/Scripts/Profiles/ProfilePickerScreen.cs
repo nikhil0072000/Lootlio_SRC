@@ -16,7 +16,7 @@ namespace Playlio.Profiles
     {
         private const int SortingOrder = 1001;   // above the sign-in screen (1000)
         private const float TileSize = 330f;
-        private const float TileHeight = 420f;
+        private const float TileHeight = 470f;   // room for the name plus an "age · gender" line
 
         public event Action Closed;
 
@@ -146,12 +146,15 @@ namespace Playlio.Profiles
             titleLabel.text = manageMode ? "Manage Profiles" : "Who's watching?";
             manageLabel.text = manageMode ? "DONE" : "MANAGE PROFILES";
             manageButton.gameObject.SetActive(true);
-            SetStatus(manageMode ? "Tap a profile to edit it." : string.Empty, ProfileUi.TextGrey);
+            string limit = profiles.Count + " of " + service.MaxProfiles + " profiles";
+            SetStatus(manageMode ? "Tap a profile to edit it. (" + limit + ")" : limit, ProfileUi.TextGrey);
         }
 
         private void CreateProfileTile(PlayerProfile profile, bool lastChosen)
         {
-            Button tile = CreateTile(profile.name, out RectTransform avatarHolder);
+            string summary = profile.Summary();
+            string caption = summary.Length > 0 ? profile.name + "\n<size=75%>" + summary + "</size>" : profile.name;
+            Button tile = CreateTile(caption, out RectTransform avatarHolder);
             RectTransform avatar = ProfileAvatarView.Create(avatarHolder, TileSize, profile);
 
             if (lastChosen && !manageMode)

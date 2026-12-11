@@ -1,13 +1,18 @@
 {
-  "mode": "mock",
+  "mode": "live",
+  "environment": "production",
   "apiBaseUrl": "",
   "origin": "",
   "showOnLaunch": true,
   "endpoints": {
-    "signUp": "/api/auth/sign-up/email",
-    "signIn": "/api/auth/sign-in/email",
+    "signUp": "/api/v1/auth/sign-up",
+    "signIn": "/api/v1/auth/sign-in",
     "session": "/api/auth/get-session",
-    "signOut": "/api/auth/sign-out"
+    "signOut": "/api/auth/sign-out",
+    "providers": "/api/v1/auth/providers",
+    "social": "/api/auth/sign-in/social",
+    "passwordReset": "/api/auth/request-password-reset",
+    "passwordResetRedirect": "https://vybelio.com/reset-password"
   },
   "mock": {
     "delaySeconds": 0.6,
@@ -15,11 +20,11 @@
   },
   "profiles": {
     "enabled": true,
-    "maxProfiles": 5,
+    "maxProfiles": 6,
     "showPickerOnLaunch": true,
-    "list": "/api/mobile/players",
-    "create": "/api/mobile/players",
-    "update": "/api/mobile/players/{id}",
-    "remove": "/api/mobile/players/{id}"
+    "list": "/api/v1/player/profiles",
+    "create": "/api/v1/player/profiles",
+    "update": "/api/v1/player/profiles/{id}",
+    "remove": "/api/v1/player/profiles/{id}"
   }
 }

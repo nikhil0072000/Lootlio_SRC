@@ -61,7 +61,7 @@ namespace Playlio.Profiles
 
             if (account.players.Count >= maxProfiles)
             {
-                done?.Invoke(Error(409, "PROFILE_LIMIT", "You can have up to " + maxProfiles + " profiles."));
+                done?.Invoke(Error(409, "profile_limit_reached", "You can have up to " + maxProfiles + " profiles."));
                 yield break;
             }
             ApiResult? invalid = Validate(account, profile, null);
@@ -74,6 +74,7 @@ namespace Playlio.Profiles
             PlayerProfile stored = profile.Copy();
             stored.id = Guid.NewGuid().ToString("N");
             stored.name = stored.name.Trim();
+            stored.isActive = account.players.Count == 0;
             account.players.Add(stored);
             Save();
             done?.Invoke(Ok(JsonUtility.ToJson(new PlayerProfileEnvelope { player = stored })));
@@ -124,6 +125,21 @@ namespace Playlio.Profiles
             done?.Invoke(Ok("{\"success\":true}"));
         }
 
+        public IEnumerator Activate(string accountId, string profileId, Action<ApiResult> done)
+        {
+            yield return Wait();
+            AccountProfiles account = Account(accountId);
+            if (IndexOf(account, profileId) < 0)
+            {
+                done?.Invoke(Error(404, "profile_not_found", "That profile no longer exists."));
+                yield break;
+            }
+            foreach (PlayerProfile player in account.players)
+                player.isActive = player.id == profileId;
+            Save();
+            done?.Invoke(Ok("{\"success\":true}"));
+        }
+
         // ---------------- helpers ----------------
 
         private static ApiResult? Validate(AccountProfiles account, PlayerProfile profile, string ownId)
@@ -133,6 +149,11 @@ namespace Playlio.Profiles
                 return Error(400, "NAME_REQUIRED", "Enter a profile name.");
             if (name.Length > ProfileColors.MaxNameLength)
                 return Error(400, "NAME_TOO_LONG", "Names can have up to " + ProfileColors.MaxNameLength + " characters.");
+            // Same rules as the server: age 4-120, gender from the fixed list (0 / "" = not set yet).
+            if (profile.age != 0 && !ProfileGender.IsValidAge(profile.age))
+                return Error(400, "validation_error", "Age must be between " + ProfileGender.MinAge + " and " + ProfileGender.MaxAge + ".");
+            if (!string.IsNullOrEmpty(profile.gender) && !ProfileGender.IsValid(profile.gender))
+                return Error(400, "validation_error", "Choose a gender from the list.");
 
             foreach (PlayerProfile other in account.players)
             {
@@ -213,7 +234,9 @@ namespace Playlio.Profiles
             {
                 success = false,
                 statusCode = status,
-                text = JsonUtility.ToJson(new AuthError { code = code, message = message }),
+                text = "{\"error\":\"" + code + "\",\"message\":\"" + message + "\"}",
+                errorCode = code,
+                errorMessage = message,
             };
         }
     }

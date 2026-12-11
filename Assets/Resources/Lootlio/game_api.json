@@ -1,0 +1,8 @@
+{
+  "gameSlug": "vybelio",
+  "defaultCountry": "IN",
+  "leaderboardLimit": 25,
+  "verifyPollSeconds": 3,
+  "verifyTimeoutSeconds": 180,
+  "locationMinMoveKm": 2
+}

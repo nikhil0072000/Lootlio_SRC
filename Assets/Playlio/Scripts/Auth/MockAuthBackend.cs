@@ -4,21 +4,23 @@ using System.Collections.Generic;
 using System.Security.Cryptography;
 using System.Text;
 using CodeStage.AntiCheat.ObscuredTypes;
+using Lootlio.Api;
 using UnityEngine;
 
 namespace Playlio.Auth
 {
     /// <summary>
-    /// Offline fake of the Better Auth email endpoints, for testing without a server.
-    /// Accounts live only on this device (encrypted ObscuredPrefs); replies use the same JSON
-    /// shapes and error codes as Better Auth, so the rest of the auth code cannot tell the difference.
-    /// NOT for release: switch auth_config.json to "mode": "live".
+    /// Offline fake of the Lootlio auth endpoints, for testing without a server.
+    /// Accounts live only on this device (encrypted ObscuredPrefs). Replies use the same JSON shapes
+    /// and error codes as the real API ({ token, player } / { error, message }), so the rest of the
+    /// code cannot tell the difference. Providers: Google is "configured", Facebook is listed but not
+    /// configured, so the disabled-button state can be seen. NOT for release: set "mode": "live".
     /// </summary>
     public sealed class MockAuthBackend : IAuthBackend
     {
         private const string AccountsKey = "playlio.mock.accounts";
-        private const string CookieName = "mock_session_token=";
-        private const int MinPasswordLength = 10;
+        private const string TokenPrefix = "mock_session_";
+        private const int MinPasswordLength = 8;
         private const int MaxPasswordLength = 128;
 
         [Serializable]
@@ -27,6 +29,7 @@ namespace Playlio.Auth
             public string id;
             public string name;
             public string email;
+            public string provider;   // "" for email accounts
             public string salt;
             public string passwordHash;
         }
@@ -50,7 +53,7 @@ namespace Playlio.Auth
             simulateOffline = mock != null && mock.simulateOffline;
         }
 
-        public bool HasStoredSession => !string.IsNullOrEmpty(sessionStore.ReadCookie());
+        public bool HasStoredSession => !string.IsNullOrEmpty(sessionStore.ReadToken());
 
         public void ClearSession() => sessionStore.Clear();
 
@@ -62,49 +65,49 @@ namespace Playlio.Auth
             PlayerPrefs.Save();
         }
 
-        public IEnumerator SignUpEmail(string name, string email, string password, Action<ApiResult> done)
+        public IEnumerator GetProviders(Action<ApiResult> done)
+        {
+            yield return Wait();
+            if (simulateOffline) { done?.Invoke(Offline()); yield break; }
+            done?.Invoke(Ok("{\"supported\":[\"google\",\"facebook\"],\"social\":[\"google\"]}"));
+        }
+
+        public IEnumerator SignUpEmail(string displayName, string email, string password, bool acceptedTerms, Action<ApiResult> done)
         {
             yield return Wait();
             if (simulateOffline) { done?.Invoke(Offline()); yield break; }
 
             email = Normalize(email);
+            if (!acceptedTerms)
+            {
+                done?.Invoke(Error(400, "validation_error", "You must accept the terms."));
+                yield break;
+            }
             if (string.IsNullOrEmpty(email) || email.IndexOf('@') <= 0)
             {
-                done?.Invoke(Error(400, "INVALID_EMAIL", "Invalid email"));
+                done?.Invoke(Error(400, "validation_error", "Enter a valid email address."));
                 yield break;
             }
-            if (string.IsNullOrEmpty(password) || password.Length < MinPasswordLength)
+            if (string.IsNullOrEmpty(password) || password.Length < MinPasswordLength || password.Length > MaxPasswordLength)
             {
-                done?.Invoke(Error(400, "PASSWORD_TOO_SHORT", "Password too short"));
-                yield break;
-            }
-            if (password.Length > MaxPasswordLength)
-            {
-                done?.Invoke(Error(400, "PASSWORD_TOO_LONG", "Password too long"));
+                done?.Invoke(Error(400, "validation_error", "Password must be 8 to 128 characters."));
                 yield break;
             }
 
             MockAccountList list = Load();
-            if (Find(list, email) != null)
+            if (FindByEmail(list, email) != null)
             {
-                done?.Invoke(Error(422, "USER_ALREADY_EXISTS", "User already exists. Use another email."));
+                done?.Invoke(Error(409, "email_in_use", "Email already in use."));
                 yield break;
             }
 
-            string salt = Guid.NewGuid().ToString("N");
-            var account = new MockAccount
-            {
-                id = Guid.NewGuid().ToString(),
-                name = string.IsNullOrWhiteSpace(name) ? "Player" : name.Trim(),
-                email = email,
-                salt = salt,
-                passwordHash = Hash(salt, password),
-            };
+            MockAccount account = NewAccount(string.IsNullOrWhiteSpace(displayName) ? "Player" : displayName.Trim(), email, string.Empty);
+            account.salt = Guid.NewGuid().ToString("N");
+            account.passwordHash = Hash(account.salt, password);
             list.accounts.Add(account);
             Save(list);
 
-            sessionStore.WriteCookie(CookieName + account.id);   // Better Auth signs in after sign-up
-            done?.Invoke(Ok(UserJson(account)));
+            done?.Invoke(SignedIn(account));
         }
 
         public IEnumerator SignInEmail(string email, string password, Action<ApiResult> done)
@@ -112,15 +115,64 @@ namespace Playlio.Auth
             yield return Wait();
             if (simulateOffline) { done?.Invoke(Offline()); yield break; }
 
-            MockAccount account = Find(Load(), Normalize(email));
-            if (account == null || password == null || account.passwordHash != Hash(account.salt, password))
+            MockAccount account = FindByEmail(Load(), Normalize(email));
+            if (account == null || string.IsNullOrEmpty(account.passwordHash) || password == null
+                || account.passwordHash != Hash(account.salt, password))
             {
-                done?.Invoke(Error(401, "INVALID_EMAIL_OR_PASSWORD", "Invalid email or password"));
+                done?.Invoke(Error(401, "invalid_credentials", "Invalid email or password."));
                 yield break;
             }
 
-            sessionStore.WriteCookie(CookieName + account.id);
-            done?.Invoke(Ok(UserJson(account)));
+            done?.Invoke(SignedIn(account));
+        }
+
+        public IEnumerator SignInSocial(string provider, string idToken, bool requestSignUp, Action<ApiResult> done)
+        {
+            yield return Wait();
+            if (simulateOffline) { done?.Invoke(Offline()); yield break; }
+
+            if (provider != SocialProviders.Google)
+            {
+                done?.Invoke(Error(400, "provider_not_configured", "This sign-in method is not configured yet."));
+                yield break;
+            }
+            if (string.IsNullOrEmpty(idToken))
+            {
+                done?.Invoke(Error(400, "validation_error", "Missing provider token."));
+                yield break;
+            }
+
+            MockAccountList list = Load();
+            MockAccount account = null;
+            foreach (MockAccount candidate in list.accounts)
+            {
+                if (candidate.provider == provider)
+                {
+                    account = candidate;
+                    break;
+                }
+            }
+
+            if (account == null)
+            {
+                if (!requestSignUp)
+                {
+                    done?.Invoke(Error(403, "signup_disabled", "No account for this Google user. Sign up first."));
+                    yield break;
+                }
+                account = NewAccount("Google Player", "google.player@example.com", provider);
+                list.accounts.Add(account);
+                Save(list);
+            }
+
+            done?.Invoke(SignedIn(account));
+        }
+
+        public IEnumerator RequestPasswordReset(string email, Action<ApiResult> done)
+        {
+            yield return Wait();
+            if (simulateOffline) { done?.Invoke(Offline()); yield break; }
+            done?.Invoke(Ok("{\"status\":true}"));   // never reveals whether the email exists
         }
 
         public IEnumerator GetSession(Action<ApiResult> done)
@@ -129,7 +181,9 @@ namespace Playlio.Auth
             if (simulateOffline) { done?.Invoke(Offline()); yield break; }
 
             MockAccount account = SessionAccount();
-            done?.Invoke(Ok(account != null ? UserJson(account) : "null"));
+            done?.Invoke(account != null
+                ? Ok("{\"user\":" + LootlioJson.ToJson(ToPlayer(account)) + "}")
+                : Ok("null"));
         }
 
         public IEnumerator SignOut(Action<ApiResult> done)
@@ -141,6 +195,32 @@ namespace Playlio.Auth
 
         // ---------------- helpers ----------------
 
+        private ApiResult SignedIn(MockAccount account)
+        {
+            string token = TokenPrefix + account.id;
+            sessionStore.WriteToken(token);
+            var reply = new AuthResponse { token = token, player = ToPlayer(account) };
+            return Ok(LootlioJson.ToJson(reply));
+        }
+
+        private static LootlioPlayer ToPlayer(MockAccount account)
+        {
+            return new LootlioPlayer { id = account.id, displayName = account.name, email = account.email, country = "IN" };
+        }
+
+        private static MockAccount NewAccount(string name, string email, string provider)
+        {
+            return new MockAccount
+            {
+                id = Guid.NewGuid().ToString(),
+                name = name,
+                email = email,
+                provider = provider,
+                salt = string.Empty,
+                passwordHash = string.Empty,
+            };
+        }
+
         private object Wait()
         {
             return delaySeconds > 0f ? new WaitForSecondsRealtime(delaySeconds) : null;
@@ -148,10 +228,10 @@ namespace Playlio.Auth
 
         private MockAccount SessionAccount()
         {
-            string cookie = sessionStore.ReadCookie();
-            if (string.IsNullOrEmpty(cookie) || !cookie.StartsWith(CookieName, StringComparison.Ordinal))
+            string token = sessionStore.ReadToken();
+            if (string.IsNullOrEmpty(token) || !token.StartsWith(TokenPrefix, StringComparison.Ordinal))
                 return null;
-            string id = cookie.Substring(CookieName.Length);
+            string id = token.Substring(TokenPrefix.Length);
             foreach (MockAccount account in Load().accounts)
             {
                 if (account.id == id)
@@ -160,11 +240,11 @@ namespace Playlio.Auth
             return null;
         }
 
-        private static MockAccount Find(MockAccountList list, string email)
+        private static MockAccount FindByEmail(MockAccountList list, string email)
         {
             foreach (MockAccount account in list.accounts)
             {
-                if (account.email == email)
+                if (account.email == email && string.IsNullOrEmpty(account.provider))
                     return account;
             }
             return null;
@@ -217,15 +297,6 @@ namespace Playlio.Auth
             }
         }
 
-        private static string UserJson(MockAccount account)
-        {
-            var envelope = new AuthEnvelope
-            {
-                user = new AuthUser { id = account.id, name = account.name, email = account.email },
-            };
-            return JsonUtility.ToJson(envelope);
-        }
-
         private static ApiResult Ok(string body)
         {
             return new ApiResult { success = true, statusCode = 200, text = body };
@@ -237,7 +308,9 @@ namespace Playlio.Auth
             {
                 success = false,
                 statusCode = status,
-                text = JsonUtility.ToJson(new AuthError { code = code, message = message }),
+                text = "{\"error\":\"" + code + "\",\"message\":\"" + message + "\"}",
+                errorCode = code,
+                errorMessage = message,
             };
         }
 

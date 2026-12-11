@@ -1,54 +1,75 @@
 using System;
 using System.Collections;
-using System.Text;
+using Lootlio.Api;
+using Newtonsoft.Json.Linq;
 using Playlio.Auth;
-using UnityEngine;
 using UnityEngine.Networking;
 
 namespace Playlio.Profiles
 {
     /// <summary>
-    /// Profiles on the real server, using the routes in auth_config.json "profiles"
-    /// (defaults: GET/POST /api/mobile/players, PATCH/DELETE /api/mobile/players/{id}).
-    /// The signed-in account comes from the session cookie, so accountId is not sent.
-    /// The cookie is never logged.
+    /// Profiles on the real Lootlio server (Bearer token), routes from auth_config.json "profiles":
+    ///   GET    /api/v1/player/profiles          -> { userId, maxProfiles, activeProfileId, profiles[] }
+    ///   POST   /api/v1/player/profiles          { displayName, username, age, gender, avatarUrl, region, setActive }
+    ///   PATCH  /api/v1/player/profiles/{id}     edit, or { "isActive": true } to switch
+    ///   DELETE /api/v1/player/profiles/{id}
+    /// Replies are converted to the internal { players } / { player } shape the service reads.
     /// </summary>
     public sealed class PlaylioProfileApiClient : IProfileBackend
     {
-        private const int TimeoutSeconds = 15;
-
-        private readonly string apiBaseUrl;
-        private readonly string origin;
         private readonly PlaylioAuthConfig.ProfileSettings routes;
-        private readonly ISessionStore sessionStore;
 
         public PlaylioProfileApiClient(PlaylioAuthConfig config, ISessionStore store)
         {
             if (config == null) throw new ArgumentNullException(nameof(config));
-            sessionStore = store ?? throw new ArgumentNullException(nameof(store));
-            apiBaseUrl = config.apiBaseUrl;
-            origin = config.origin;
             routes = config.profiles ?? new PlaylioAuthConfig.ProfileSettings();
         }
 
         public IEnumerator List(string accountId, Action<ApiResult> done)
         {
-            yield return Send("GET", routes.list, null, done);
+            yield return LootlioHttp.Send("GET", routes.list, null, true, result => done?.Invoke(ConvertList(result)));
         }
 
         public IEnumerator Create(string accountId, PlayerProfile profile, Action<ApiResult> done)
         {
-            yield return Send("POST", routes.create, JsonUtility.ToJson(profile), done);
+            var body = new CreateProfileRequest
+            {
+                displayName = profile.name,
+                username = string.IsNullOrEmpty(profile.username) ? null : profile.username,
+                age = profile.age > 0 ? profile.age : (int?)null,
+                gender = string.IsNullOrEmpty(profile.gender) ? null : profile.gender,
+                avatarUrl = string.IsNullOrEmpty(profile.avatarUrl) ? null : profile.avatarUrl,
+                region = string.IsNullOrEmpty(profile.region) ? null : profile.region,
+                setActive = profile.isActive,
+            };
+            yield return LootlioHttp.Send("POST", routes.create, LootlioJson.ToJson(body), true,
+                result => done?.Invoke(ConvertOne(result, profile)));
         }
 
         public IEnumerator Update(string accountId, PlayerProfile profile, Action<ApiResult> done)
         {
-            yield return Send("PATCH", WithId(routes.update, profile.id), JsonUtility.ToJson(profile), done);
+            var body = new UpdateProfileRequest
+            {
+                displayName = profile.name,
+                username = string.IsNullOrEmpty(profile.username) ? null : profile.username,
+                age = profile.age > 0 ? profile.age : (int?)null,
+                gender = string.IsNullOrEmpty(profile.gender) ? null : profile.gender,
+                avatarUrl = string.IsNullOrEmpty(profile.avatarUrl) ? null : profile.avatarUrl,
+                region = string.IsNullOrEmpty(profile.region) ? null : profile.region,
+            };
+            yield return LootlioHttp.Send("PATCH", WithId(routes.update, profile.id), LootlioJson.ToJson(body), true,
+                result => done?.Invoke(ConvertOne(result, profile)));
         }
 
         public IEnumerator Delete(string accountId, string profileId, Action<ApiResult> done)
         {
-            yield return Send("DELETE", WithId(routes.remove, profileId), null, done);
+            yield return LootlioHttp.Send("DELETE", WithId(routes.remove, profileId), null, true, done);
+        }
+
+        public IEnumerator Activate(string accountId, string profileId, Action<ApiResult> done)
+        {
+            string body = LootlioJson.ToJson(new UpdateProfileRequest { isActive = true });
+            yield return LootlioHttp.Send("PATCH", WithId(routes.update, profileId), body, true, done);
         }
 
         private static string WithId(string route, string id)
@@ -56,37 +77,73 @@ namespace Playlio.Profiles
             return route.Replace("{id}", UnityWebRequest.EscapeURL(id ?? string.Empty));
         }
 
-        private IEnumerator Send(string method, string path, string json, Action<ApiResult> done)
+        // ---------------- server JSON -> internal shape ----------------
+
+        private static ApiResult ConvertList(ApiResult result)
         {
-            using (var request = new UnityWebRequest(apiBaseUrl + path, method))
+            if (!result.success)
+                return result;
+
+            ProfileListResponse reply = LootlioJson.TryParse<ProfileListResponse>(result.text);
+            var list = new PlayerProfileList();
+            if (reply != null)
             {
-                if (json != null)
+                list.activeProfileId = reply.activeProfileId;
+                list.maxProfiles = reply.maxProfiles;
+                if (reply.profiles != null)
                 {
-                    request.uploadHandler = new UploadHandlerRaw(Encoding.UTF8.GetBytes(json));
-                    request.SetRequestHeader("Content-Type", "application/json");
+                    for (int i = 0; i < reply.profiles.Count; i++)
+                    {
+                        PlayerProfile profile = FromDto(reply.profiles[i], null);
+                        profile.colorIndex = i % ProfileColors.Count;
+                        if (!string.IsNullOrEmpty(reply.activeProfileId))
+                            profile.isActive = profile.id == reply.activeProfileId;
+                        list.players.Add(profile);
+                    }
                 }
-
-                request.downloadHandler = new DownloadHandlerBuffer();
-                request.timeout = TimeoutSeconds;
-                request.SetRequestHeader("Accept", "application/json");
-                if (!string.IsNullOrEmpty(origin))
-                    request.SetRequestHeader("Origin", origin);
-
-                string cookie = sessionStore.ReadCookie();
-                if (!string.IsNullOrEmpty(cookie))
-                    request.SetRequestHeader("Cookie", cookie);
-
-                yield return request.SendWebRequest();
-
-                bool ok = request.result == UnityWebRequest.Result.Success;
-                string body = request.downloadHandler != null ? request.downloadHandler.text : null;
-                done?.Invoke(new ApiResult
-                {
-                    success = ok,
-                    statusCode = request.responseCode,
-                    text = ok || !string.IsNullOrWhiteSpace(body) ? body : request.error,
-                });
             }
+            result.text = LootlioJson.ToJson(list);
+            return result;
+        }
+
+        /// <summary>Reads { profile }, { player } or the bare profile object.</summary>
+        private static ApiResult ConvertOne(ApiResult result, PlayerProfile sent)
+        {
+            if (!result.success)
+                return result;
+
+            ProfileDto dto = null;
+            try
+            {
+                JToken root = JToken.Parse(result.text ?? "{}");
+                JToken node = root.Type == JTokenType.Object ? (root["profile"] ?? root["player"] ?? root["data"] ?? root) : null;
+                dto = node != null ? node.ToObject<ProfileDto>(Newtonsoft.Json.JsonSerializer.Create(LootlioJson.Settings)) : null;
+            }
+            catch (Exception)
+            {
+                dto = null;
+            }
+
+            PlayerProfile saved = dto != null && !string.IsNullOrEmpty(dto.id) ? FromDto(dto, sent) : null;
+            result.text = saved != null ? LootlioJson.ToJson(new PlayerProfileEnvelope { player = saved }) : "{}";
+            return result;
+        }
+
+        private static PlayerProfile FromDto(ProfileDto dto, PlayerProfile local)
+        {
+            return new PlayerProfile
+            {
+                id = dto.id,
+                name = dto.displayName,
+                username = dto.username,
+                age = dto.age,
+                gender = dto.gender,
+                avatarUrl = dto.avatarUrl,
+                region = dto.region,
+                isActive = dto.isActive,
+                colorIndex = local != null ? local.colorIndex : 0,
+                isKids = local != null ? local.isKids : dto.age > 0 && dto.age < 13,
+            };
         }
     }
 }

@@ -191,12 +191,18 @@ namespace GeoAds
                 }
             });
 
+            // Lootlio live mode (auth_config.json "live" + signed in): POST /api/v1/player/location
+            bool lootlio = !useMock && Lootlio.Api.LootlioHttp.IsLive && Lootlio.Api.LootlioHttp.HasToken && locationSource != "none"
+                && !locationSource.StartsWith("none", StringComparison.Ordinal);
             Debug.Log(string.Format(System.Globalization.CultureInfo.InvariantCulture,
                 "[GeoAds] location {0} {1},{2} -> {3}", locationSource, lat, lng,
-                useMock ? "bundled mock ads (no server call)" : apiUrl + " (lat/lng/radius sent)"));
+                useMock ? "bundled mock ads (no server call)"
+                    : lootlio ? "Lootlio " + LootlioLocationSource.Route
+                    : apiUrl + " (lat/lng/radius sent)"));
 
             IGeoAdSource primary = useMock
                 ? (IGeoAdSource)new GeoMockAdSource()
+                : lootlio ? new LootlioLocationSource()
                 : new GeoHttpAdSource(apiUrl);
 
             bool ok = false;

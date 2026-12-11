@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using Lootlio.Api;
 using Playlio.Auth;
 using UnityEngine;
 
@@ -24,7 +25,9 @@ namespace Playlio.Profiles
 
         public IReadOnlyList<PlayerProfile> Profiles => profiles;
         public PlayerProfile CurrentProfile { get; private set; }
-        public int MaxProfiles { get; private set; } = 5;
+        /// <summary>Id of the profile playing now (scores, inventory and purchases belong to it), or null.</summary>
+        public string CurrentProfileId => CurrentProfile != null ? CurrentProfile.id : null;
+        public int MaxProfiles { get; private set; } = PlaylioAuthConfig.ProfileSettings.ServerMaxProfiles;
         public bool CanAdd => profiles.Count < MaxProfiles;
         public bool IsReady => backend != null;
         public string AccountId => accountId;
@@ -73,13 +76,15 @@ namespace Playlio.Profiles
                 profiles.Clear();
                 if (list != null && list.players != null)
                     profiles.AddRange(list.players);
+                if (list != null && list.maxProfiles > 0)
+                    MaxProfiles = Mathf.Min(list.maxProfiles, PlaylioAuthConfig.ProfileSettings.ServerMaxProfiles);
 
                 if (profiles.Count == 0)
                 {
                     string first = string.IsNullOrWhiteSpace(defaultName) ? "Player" : defaultName.Trim();
                     if (first.Length > ProfileColors.MaxNameLength)
                         first = first.Substring(0, ProfileColors.MaxNameLength);
-                    Add(first, 0, false, done);
+                    Add(first, 0, false, 0, string.Empty, done);   // age / gender can be set later in Edit
                     return;
                 }
 
@@ -88,13 +93,23 @@ namespace Playlio.Profiles
             }));
         }
 
-        public void Add(string name, int colorIndex, bool isKids, Action<bool, string> done)
+        /// <summary>Creates a profile. age 0 / gender "" = not set (only for the automatic first profile).</summary>
+        public void Add(string name, int colorIndex, bool isKids, int age, string gender, Action<bool, string> done)
         {
-            string error = CheckName(name);
+            string error = CheckName(name) ?? CheckAgeGender(age, gender);
             if (error != null) { done?.Invoke(false, error); return; }
             if (!CanAdd) { done?.Invoke(false, "You can have up to " + MaxProfiles + " profiles."); return; }
 
-            var profile = new PlayerProfile { name = name.Trim(), colorIndex = colorIndex, isKids = isKids };
+            var profile = new PlayerProfile
+            {
+                name = name.Trim(),
+                colorIndex = colorIndex,
+                isKids = isKids,
+                age = age,
+                gender = gender ?? string.Empty,
+                region = PlaylioAuth.Service != null ? PlaylioAuth.Service.UserCountry : null,
+                isActive = profiles.Count == 0,
+            };
             StartCoroutine(backend.Create(accountId, profile, result =>
             {
                 PlayerProfile saved = result.success ? ParseOne(result.text) : null;
@@ -112,7 +127,7 @@ namespace Playlio.Profiles
         /// <summary>Saves name, colour and Kids flag of an existing profile.</summary>
         public void Edit(PlayerProfile changed, Action<bool, string> done)
         {
-            string error = changed == null ? "No profile selected." : CheckName(changed.name);
+            string error = changed == null ? "No profile selected." : CheckName(changed.name) ?? CheckAgeGender(changed.age, changed.gender);
             if (error != null) { done?.Invoke(false, error); return; }
 
             PlayerProfile request = changed.Copy();
@@ -163,6 +178,21 @@ namespace Playlio.Profiles
             PlayerPrefs.SetString(LastProfileKeyPrefix + accountId, profile.id);
             PlayerPrefs.Save();
             Debug.Log("[Playlio] profile selected: " + profile.name + (profile.isKids ? " (Kids)" : string.Empty));
+            if (!string.IsNullOrEmpty(profile.region))
+                LootlioHttp.CountryHint = profile.region.ToUpperInvariant();
+
+            // Tell the server, so scores, inventory and purchases belong to this profile.
+            if (backend != null && !profile.isActive && !string.IsNullOrEmpty(profile.id))
+            {
+                StartCoroutine(backend.Activate(accountId, profile.id, result =>
+                {
+                    if (!result.success)
+                        Debug.LogWarning("[Playlio] could not switch the active profile on the server: " + FriendlyError(result));
+                    else
+                        foreach (PlayerProfile p in profiles)
+                            p.isActive = p.id == profile.id;
+                }));
+            }
             ProfileSelected?.Invoke(profile);
         }
 
@@ -175,6 +205,15 @@ namespace Playlio.Profiles
                 return "Enter a profile name.";
             if (trimmed.Length > ProfileColors.MaxNameLength)
                 return "Names can have up to " + ProfileColors.MaxNameLength + " characters.";
+            return null;
+        }
+
+        private static string CheckAgeGender(int age, string gender)
+        {
+            if (age != 0 && !ProfileGender.IsValidAge(age))
+                return "Age must be between " + ProfileGender.MinAge + " and " + ProfileGender.MaxAge + ".";
+            if (!string.IsNullOrEmpty(gender) && !ProfileGender.IsValid(gender))
+                return "Choose a gender from the list.";
             return null;
         }
 
@@ -202,15 +241,13 @@ namespace Playlio.Profiles
 
         private static string FriendlyError(ApiResult result)
         {
-            if (result.statusCode == 0)
-                return "Can't reach the server. Check your internet connection.";
             if (result.statusCode == 401)
                 return "Your session expired. Please sign in again.";
-
-            AuthError error = Parse<AuthError>(result.text);
-            if (error != null && !string.IsNullOrEmpty(error.message))
-                return error.message;
-            return "Something went wrong (HTTP " + result.statusCode + ").";
+            string code = result.errorCode;
+            string message = result.errorMessage;
+            if (code == null && message == null)
+                LootlioApiError.TryParse(result.text, out code, out message);
+            return LootlioApiError.Friendly(code, result.statusCode, message);
         }
     }
 }

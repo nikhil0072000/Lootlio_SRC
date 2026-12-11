@@ -1,15 +1,13 @@
 using System;
+using Lootlio.Api;
 using UnityEngine;
 
 namespace Playlio.Auth
 {
-    [Serializable] public class AuthUser { public string id; public string name; public string email; }
-    [Serializable] public class AuthEnvelope { public AuthUser user; }
-    [Serializable] public class AuthError { public string code; public string message; }
-
     /// <summary>
-    /// Account state for the game: who is signed in, plus sign-up / sign-in / sign-out / restore.
-    /// Lives on the persistent "PlaylioAuth" object created by PlaylioAuth (bootstrap).
+    /// Account state for the game: who is signed in, plus sign-up / sign-in (email, Google, Facebook) /
+    /// password reset / sign-out / restore. Lives on the persistent "PlaylioAuth" object created by
+    /// PlaylioAuth (bootstrap). Talks to the Lootlio API through an IAuthBackend (live or mock).
     /// </summary>
     public sealed class PlaylioAuthService : MonoBehaviour
     {
@@ -17,11 +15,16 @@ namespace Playlio.Auth
         public event Action SignedOut;
 
         private IAuthBackend api;
+        private ISocialTokenProvider socialTokens;
 
         public bool IsSignedIn { get; private set; }
         public string UserId { get; private set; }
         public string UserName { get; private set; }
         public string UserEmail { get; private set; }
+        /// <summary>Two-letter account country when the server sent one, else null.</summary>
+        public string UserCountry { get; private set; }
+        /// <summary>Sign-in methods from GET /api/v1/auth/providers (null until loaded).</summary>
+        public ProvidersResponse Providers { get; private set; }
         public bool IsConfigured => api != null;
         public bool IsMock => api is MockAuthBackend;
 
@@ -29,11 +32,24 @@ namespace Playlio.Auth
         public void Initialize(IAuthBackend backend)
         {
             api = backend;
+            if (socialTokens == null)
+            {
+                PlaylioAuthConfig config = PlaylioAuth.Config;
+                float delay = config != null && config.mock != null ? config.mock.delaySeconds : 0.6f;
+                socialTokens = new MockSocialTokenProvider(IsMock, delay);
+            }
+        }
+
+        /// <summary>Plugs in the native Google / Facebook SDK adapter (replaces the mock token source).</summary>
+        public void SetSocialTokenProvider(ISocialTokenProvider provider)
+        {
+            if (provider != null)
+                socialTokens = provider;
         }
 
         /// <summary>
-        /// Checks the saved session with the server. done(true) = signed in.
-        /// Offline with a saved session counts as signed in, so the player is not asked again.
+        /// Checks the saved token with the server (GET /api/auth/get-session). done(true) = signed in.
+        /// Offline with a saved token counts as signed in, so the player is not asked again.
         /// </summary>
         public void RestoreSession(Action<bool> done)
         {
@@ -47,7 +63,7 @@ namespace Playlio.Auth
             {
                 if (result.success)
                 {
-                    AuthUser user = ParseUser(result.text);
+                    LootlioPlayer user = ParsePlayer(result.text);
                     if (user != null)
                     {
                         SetSignedIn(user);
@@ -72,14 +88,36 @@ namespace Playlio.Auth
             }));
         }
 
-        public void SignUp(string name, string email, string password, Action<bool, string> done)
+        /// <summary>Loads which sign-in buttons to show (supported) and which work (social). Cached.</summary>
+        public void LoadProviders(Action<ProvidersResponse> done)
+        {
+            if (Providers != null || api == null)
+            {
+                done?.Invoke(Providers);
+                return;
+            }
+            StartCoroutine(api.GetProviders(result =>
+            {
+                ProvidersResponse providers = result.success ? LootlioJson.TryParse<ProvidersResponse>(result.text) : null;
+                if (providers != null)
+                    Providers = providers;
+                done?.Invoke(Providers);
+            }));
+        }
+
+        public void SignUp(string displayName, string email, string password, bool acceptedTerms, Action<bool, string> done)
         {
             if (api == null)
             {
                 done?.Invoke(false, "Sign-in is not configured.");
                 return;
             }
-            StartCoroutine(api.SignUpEmail(name, email, password, result => Finish(result, true, done)));
+            if (!acceptedTerms)
+            {
+                done?.Invoke(false, "Please accept the terms to create an account.");
+                return;
+            }
+            StartCoroutine(api.SignUpEmail(displayName, email, password, true, result => Finish(result, true, done)));
         }
 
         public void SignIn(string email, string password, Action<bool, string> done)
@@ -90,6 +128,50 @@ namespace Playlio.Auth
                 return;
             }
             StartCoroutine(api.SignInEmail(email, password, result => Finish(result, false, done)));
+        }
+
+        /// <summary>
+        /// Google / Facebook (native ID-token flow). isSignUp: true only from the Sign Up tab after the
+        /// player accepted the terms; it lets the server create a new account.
+        /// </summary>
+        public void SignInWithProvider(string provider, bool isSignUp, Action<bool, string> done)
+        {
+            if (api == null || socialTokens == null)
+            {
+                done?.Invoke(false, "Sign-in is not configured.");
+                return;
+            }
+            if (Providers != null && !Providers.IsConfigured(provider))
+            {
+                done?.Invoke(false, "This sign-in method is not available yet.");
+                return;
+            }
+
+            StartCoroutine(socialTokens.GetIdToken(provider, (token, error) =>
+            {
+                if (string.IsNullOrEmpty(token))
+                {
+                    done?.Invoke(false, string.IsNullOrEmpty(error) ? "Sign-in was cancelled." : error);
+                    return;
+                }
+                StartCoroutine(api.SignInSocial(provider, token, isSignUp, result => Finish(result, isSignUp, done)));
+            }));
+        }
+
+        public void RequestPasswordReset(string email, Action<bool, string> done)
+        {
+            if (api == null)
+            {
+                done?.Invoke(false, "Sign-in is not configured.");
+                return;
+            }
+            StartCoroutine(api.RequestPasswordReset(email, result =>
+            {
+                if (result.success)
+                    done?.Invoke(true, "If that email has an account, a reset link is on its way.");
+                else
+                    done?.Invoke(false, FriendlyError(result));
+            }));
         }
 
         public void SignOut(Action done)
@@ -103,7 +185,7 @@ namespace Playlio.Auth
             {
                 api.ClearSession();   // local sign-out even if the server call failed
                 IsSignedIn = false;
-                UserId = UserName = UserEmail = null;
+                UserId = UserName = UserEmail = UserCountry = null;
                 SignedOut?.Invoke();
                 done?.Invoke();
             }));
@@ -117,76 +199,45 @@ namespace Playlio.Auth
                 return;
             }
 
-            AuthUser user = ParseUser(result.text) ?? new AuthUser();
-            if (!api.HasStoredSession)
-                Debug.LogWarning("[Playlio] Signed in, but the server sent no session cookie; the player will be asked again next launch.");
+            AuthResponse reply = LootlioJson.TryParse<AuthResponse>(result.text);
+            if (reply != null && reply.verificationRequired)
+            {
+                done?.Invoke(false, "Almost done! Open the link we emailed you, then sign in.");
+                return;
+            }
 
-            SetSignedIn(user);
+            if (!api.HasStoredSession)
+                Debug.LogWarning("[Playlio] Signed in, but the server sent no session token; the player will be asked again next launch.");
+
+            SetSignedIn(ParsePlayer(result.text) ?? new LootlioPlayer());
             done?.Invoke(true, isSignUp ? "Account created. You're signed in." : "Signed in successfully.");
         }
 
-        private void SetSignedIn(AuthUser user)
+        private void SetSignedIn(LootlioPlayer user)
         {
             IsSignedIn = true;
             UserId = user.id;
-            UserName = user.name;
+            UserName = !string.IsNullOrEmpty(user.displayName) ? user.displayName : user.name;
             UserEmail = user.email;
+            UserCountry = string.IsNullOrEmpty(user.country) ? null : user.country.ToUpperInvariant();
+            if (UserCountry != null)
+                LootlioHttp.CountryHint = UserCountry;
             SignedIn?.Invoke();
         }
 
-        private static AuthUser ParseUser(string json)
+        /// <summary>Reads { player } (Lootlio) or { user } (get-session). Null when there is no user.</summary>
+        private static LootlioPlayer ParsePlayer(string json)
         {
-            if (string.IsNullOrWhiteSpace(json))
+            AuthResponse reply = LootlioJson.TryParse<AuthResponse>(json);
+            if (reply == null)
                 return null;
-            string trimmed = json.Trim();
-            if (trimmed == "null" || !trimmed.StartsWith("{", StringComparison.Ordinal))
-                return null;
-            try
-            {
-                AuthEnvelope envelope = JsonUtility.FromJson<AuthEnvelope>(trimmed);
-                return envelope != null && envelope.user != null && !string.IsNullOrEmpty(envelope.user.id)
-                    ? envelope.user
-                    : null;
-            }
-            catch (ArgumentException)
-            {
-                return null;
-            }
+            LootlioPlayer player = reply.player ?? reply.user;
+            return player != null && !string.IsNullOrEmpty(player.id) ? player : null;
         }
 
-        /// <summary>Turns Better Auth error replies into short messages for the player.</summary>
         private static string FriendlyError(ApiResult result)
         {
-            if (result.statusCode == 0)
-                return "Can't reach the server. Check your internet connection.";
-
-            AuthError error = null;
-            string body = result.text != null ? result.text.Trim() : string.Empty;
-            if (body.StartsWith("{", StringComparison.Ordinal))
-            {
-                try { error = JsonUtility.FromJson<AuthError>(body); }
-                catch (ArgumentException) { error = null; }
-            }
-
-            string code = error != null && error.code != null ? error.code.ToUpperInvariant() : string.Empty;
-            if (code.Contains("INVALID_EMAIL_OR_PASSWORD") || code.Contains("INVALID_PASSWORD"))
-                return "Wrong email or password.";
-            if (code.Contains("USER_ALREADY_EXISTS"))
-                return "Email already in use.";
-            if (code.Contains("PASSWORD_TOO_SHORT"))
-                return "Password must contain at least 10 characters.";
-            if (code.Contains("PASSWORD_TOO_LONG"))
-                return "Password must be 128 characters or fewer.";
-            if (code.Contains("INVALID_EMAIL"))
-                return "Enter a valid email address.";
-            if (code.Contains("ORIGIN") || result.statusCode == 403)
-                return "The server refused this app. Check \"origin\" in auth_config.json.";
-            if (result.statusCode == 429)
-                return "Too many attempts. Please wait a moment.";
-
-            if (error != null && !string.IsNullOrEmpty(error.message))
-                return error.message;
-            return "Something went wrong (HTTP " + result.statusCode + ").";
+            return LootlioApiError.Friendly(result.errorCode, result.statusCode, result.errorMessage);
         }
     }
 }

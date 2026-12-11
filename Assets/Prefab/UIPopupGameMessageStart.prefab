@@ -520,7 +520,7 @@ MonoBehaviour:
     m_HorizontalOverflow: 0
     m_VerticalOverflow: 0
     m_LineSpacing: 1
-  m_Text: Mission the Goal!
+  m_Text: Complete the Mission
 --- !u!114 &1789943994663467132
 MonoBehaviour:
   m_ObjectHideFlags: 0

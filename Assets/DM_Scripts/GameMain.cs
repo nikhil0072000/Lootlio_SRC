@@ -448,11 +448,9 @@ public class GameMain : MonoBehaviour
 			delay = 2.7f;
 			break;
 		}
-		if (!IsBgmPlaying())
-		{
-			// Only when nothing is playing yet: start the BGM after the goal intro.
-			StartCoroutine(SoundConnectDelay(delay));
-		}
+		// Every level starts the BGM from the beginning; the goal-intro SFX plays over it.
+		RestartBgm();
+		levelStartRealtime = Time.realtimeSinceStartup;
 		MonoSingleton<AppEventManager>.Instance.SendAppEventTimeSpent(SceneType.Lobby, MapData.main.gid);
 		doingStartCameraTween = true;
 		BoardManager.main.slotGroup.transform.DOScale(new Vector3(0.7f, 0.7f, 1f), 0.8f).SetEase(Ease.OutQuad).SetDelay(0.1f)
@@ -465,17 +463,29 @@ public class GameMain : MonoBehaviour
 			.From();
 	}
 
-	private IEnumerator SoundConnectDelay(float delay)
-	{
-		yield return new WaitForSeconds(delay);
-		PlayGameBGM();
-	}
-
 	private const string BgmConnection = "BGM";
 
-	private void PlayGameBGM()
+	/// <summary>Realtime when the current level started (for the score sync play duration).</summary>
+	private float levelStartRealtime;
+
+	/// <summary>
+	/// Restarts the BGM from time 0 (used at the start of every level).
+	/// Already playing: rewinds the current track in place (no cross-fade gap).
+	/// Not playing: starts the "BGM" connection. Music turned off in Settings stays off
+	/// (SoundManager ignores PlayConnection while offTheBGM is set).
+	/// </summary>
+	public static void RestartBgm()
 	{
-		EnsureBgmPlaying();
+		if (IsBgmPlaying())
+		{
+			AudioSource source = SoundManager.GetCurrentAudioSource();
+			if (source != null)
+			{
+				source.timeSamples = 0;
+				return;
+			}
+		}
+		SoundManager.PlayConnection(BgmConnection);
 	}
 
 	/// <summary>True when the BGM track is already playing (so it must not be started again).</summary>
@@ -1959,7 +1969,7 @@ public class GameMain : MonoBehaviour
 
 	public void DoGameContinue()
 	{
-		PlayGameBGM();
+		EnsureBgmPlaying();   // keep the music going on continue; only a new level restarts it
 		Continue();
 	}
 
@@ -2285,6 +2295,9 @@ public class GameMain : MonoBehaviour
 		outOfGame = true;
 		if (MonoSingleton<SceneControlManager>.Instance.OldSceneType != SceneType.MapTool)
 		{
+			// Fire-and-forget: queues the run and sends it in the background (never blocks the result popup).
+			Lootlio.Scores.LootlioScoreSync.SubmitRun(MapData.main.gid, Score, isSuccess ? Mathf.Max(1, StarPoint) : 0,
+				Mathf.Max(0, Mathf.RoundToInt(Time.realtimeSinceStartup - levelStartRealtime)));
 			if (isSuccess)
 			{
 				//int count = 0;

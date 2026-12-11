@@ -1,5 +1,7 @@
 using System;
 using System.Collections;
+using Lootlio.Api;
+using Lootlio.Theme;
 using Playlio.Common;
 using TMPro;
 using UnityEngine;
@@ -14,8 +16,8 @@ namespace Playlio.Auth
     public sealed class PlaylioAuthScreen : MonoBehaviour
     {
         private const int SortingOrder = 1000;
-        private const int MinPasswordLength = 10;   // matches Better Auth minPasswordLength
-        private const int MaxPasswordLength = 128;  // matches Better Auth maxPasswordLength
+        private const int MinPasswordLength = 8;    // client-side check; the server has the final say
+        private const int MaxPasswordLength = 128;
         private const float CloseDelaySeconds = 0.8f;
         private static readonly Vector2 ReferenceResolution = new Vector2(1080f, 1920f);
 
@@ -34,6 +36,13 @@ namespace Playlio.Auth
         private TextMeshProUGUI primaryLabel;
         private Button guestButton;
         private TextMeshProUGUI statusLabel;
+        private Button termsButton;
+        private bool termsAccepted;
+        private Button forgotButton;
+        private TextMeshProUGUI socialDivider;
+        private RectTransform socialRow;
+        private Button googleButton;
+        private Button facebookButton;
 
         /// <summary>Creates the overlay under parent (a DontDestroyOnLoad object) and shows it.</summary>
         public static PlaylioAuthScreen Show(Transform parent, PlaylioAuthService authService)
@@ -45,6 +54,7 @@ namespace Playlio.Auth
             screen.service = authService;
             screen.Build();
             screen.SetMode(false);
+            screen.LoadProviders();
             return screen;
         }
 
@@ -88,12 +98,37 @@ namespace Playlio.Auth
 
             nameField = CreateInput(panel, "Display name", TMP_InputField.ContentType.Standard);
             emailField = CreateInput(panel, "Email", TMP_InputField.ContentType.EmailAddress);
-            passwordField = CreateInput(panel, "Password (10+ characters)", TMP_InputField.ContentType.Password);
+            passwordField = CreateInput(panel, "Password (8+ characters)", TMP_InputField.ContentType.Password);
             passwordField.characterLimit = MaxPasswordLength;
+
+            // Sign Up only: required for email sign-up and for creating an account with Google / Facebook.
+            termsButton = CreateButton(panel, string.Empty, out _);
+            SetHeight(termsButton.gameObject, 90);
+            termsButton.onClick.AddListener(ToggleTerms);
 
             primaryButton = CreateButton(panel, "Sign In", out primaryLabel);
             SetHeight(primaryButton.gameObject, 130);
             primaryButton.onClick.AddListener(Submit);
+
+            // Sign In only.
+            forgotButton = CreateButton(panel, "Forgot password?", out TextMeshProUGUI forgotLabel);
+            SetHeight(forgotButton.gameObject, 80);
+            StyleButton(forgotButton, forgotLabel, PlaylioNeonPalette.Raised, PlaylioNeonPalette.CyanSoft);
+            if (forgotLabel != null)
+                forgotLabel.fontSize = 36;
+            forgotButton.onClick.AddListener(ForgotPassword);
+
+            // Google / Facebook (native ID-token flow). Instagram is not offered: Meta retired it.
+            socialDivider = CreateText(panel, "or continue with", 34, FontStyles.Normal, PlaylioNeonPalette.TextSecondary);
+            SetHeight(socialDivider.gameObject, 50);
+            socialRow = CreateRow(panel, 110);
+            googleButton = NeonButtonStyler.Create(socialRow, "Google", PlaylioNeonPalette.GoogleStart,
+                PlaylioNeonPalette.GoogleEnd, PlaylioNeonPalette.TextPrimary, 110f, 40f);
+            facebookButton = NeonButtonStyler.Create(socialRow, "Facebook", PlaylioNeonPalette.FacebookStart,
+                PlaylioNeonPalette.FacebookEnd, PlaylioNeonPalette.TextPrimary, 110f, 40f);
+            googleButton.onClick.AddListener(() => SocialSignIn(SocialProviders.Google));
+            facebookButton.onClick.AddListener(() => SocialSignIn(SocialProviders.Facebook));
+            SetSocialVisible(null);   // hidden until GET /api/v1/auth/providers answers
 
             statusLabel = CreateText(panel, string.Empty, 38, FontStyles.Normal, PlaylioNeonPalette.TextSecondary);
             SetHeight(statusLabel.gameObject, 110);
@@ -243,6 +278,9 @@ namespace Playlio.Auth
         {
             signUpMode = signUp;
             nameField.gameObject.SetActive(signUp);
+            termsButton.gameObject.SetActive(signUp);
+            forgotButton.gameObject.SetActive(!signUp);
+            RefreshTerms();
             primaryLabel.text = signUp ? "Create Account" : "Sign In";
 
             StyleButton(signInTab, signInTab.GetComponentInChildren<TextMeshProUGUI>(true),
@@ -269,7 +307,7 @@ namespace Playlio.Auth
             if (signUpMode)
             {
                 SetStatus("Creating account…", PlaylioNeonPalette.Cyan);
-                service.SignUp(nameField.text.Trim(), email, password, OnAuthResult);
+                service.SignUp(nameField.text.Trim(), email, password, termsAccepted, OnAuthResult);
             }
             else
             {
@@ -313,12 +351,17 @@ namespace Playlio.Auth
             int length = passwordField.text.Length;
             if (length < MinPasswordLength)
             {
-                SetStatus("Password must contain at least 10 characters.", PlaylioNeonPalette.Orange);
+                SetStatus("Password must contain at least 8 characters.", PlaylioNeonPalette.Orange);
                 return false;
             }
             if (length > MaxPasswordLength)
             {
                 SetStatus("Password must be 128 characters or fewer.", PlaylioNeonPalette.Orange);
+                return false;
+            }
+            if (signUpMode && !termsAccepted)
+            {
+                SetStatus("Please accept the terms to create an account.", PlaylioNeonPalette.Orange);
                 return false;
             }
             return true;
@@ -331,6 +374,98 @@ namespace Playlio.Auth
             signUpTab.interactable = !value;
             primaryButton.interactable = !value;
             guestButton.interactable = !value;
+            termsButton.interactable = !value;
+            forgotButton.interactable = !value;
+            RefreshSocialButtons();
+        }
+
+        // ---------------- terms, password reset, Google / Facebook ----------------
+
+        private void ToggleTerms()
+        {
+            termsAccepted = !termsAccepted;
+            RefreshTerms();
+        }
+
+        private void RefreshTerms()
+        {
+            TextMeshProUGUI label = termsButton.GetComponentInChildren<TextMeshProUGUI>(true);
+            if (label != null)
+            {
+                label.text = (termsAccepted ? "[X]" : "[  ]") + "  I accept the Terms & Privacy Policy";
+                label.fontSize = 34;
+                label.fontStyle = FontStyles.Normal;
+            }
+            StyleButton(termsButton, label, PlaylioNeonPalette.Elevated,
+                termsAccepted ? PlaylioNeonPalette.Lime : PlaylioNeonPalette.TextSecondary);
+        }
+
+        private void ForgotPassword()
+        {
+            if (busy)
+                return;
+            string email = emailField.text.Trim();
+            int at = email.IndexOf('@');
+            if (at <= 0 || at == email.Length - 1)
+            {
+                SetStatus("Type your email above, then tap \"Forgot password?\".", PlaylioNeonPalette.Orange);
+                return;
+            }
+
+            SetBusy(true);
+            SetStatus("Sending reset link…", PlaylioNeonPalette.Cyan);
+            service.RequestPasswordReset(email, (ok, message) =>
+            {
+                if (this == null)
+                    return;
+                SetBusy(false);
+                SetStatus(message, ok ? PlaylioNeonPalette.Lime : PlaylioNeonPalette.Red);
+            });
+        }
+
+        private void LoadProviders()
+        {
+            if (service == null)
+                return;
+            service.LoadProviders(providers =>
+            {
+                if (this != null)
+                    SetSocialVisible(providers);
+            });
+        }
+
+        /// <summary>Shows the buttons listed in "supported"; those not in "social" stay disabled.</summary>
+        private void SetSocialVisible(ProvidersResponse providers)
+        {
+            bool google = providers != null && providers.supported != null && providers.supported.Contains(SocialProviders.Google);
+            bool facebook = providers != null && providers.supported != null && providers.supported.Contains(SocialProviders.Facebook);
+            googleButton.gameObject.SetActive(google);
+            facebookButton.gameObject.SetActive(facebook);
+            socialRow.gameObject.SetActive(google || facebook);
+            socialDivider.gameObject.SetActive(google || facebook);
+            RefreshSocialButtons();
+        }
+
+        private void RefreshSocialButtons()
+        {
+            ProvidersResponse providers = service != null ? service.Providers : null;
+            googleButton.interactable = !busy && providers != null && providers.IsConfigured(SocialProviders.Google);
+            facebookButton.interactable = !busy && providers != null && providers.IsConfigured(SocialProviders.Facebook);
+        }
+
+        private void SocialSignIn(string provider)
+        {
+            if (busy)
+                return;
+            if (signUpMode && !termsAccepted)
+            {
+                SetStatus("Please accept the terms to create an account.", PlaylioNeonPalette.Orange);
+                return;
+            }
+
+            SetBusy(true);
+            SetStatus(provider == SocialProviders.Facebook ? "Signing in with Facebook…" : "Signing in with Google…", PlaylioNeonPalette.Cyan);
+            service.SignInWithProvider(provider, signUpMode && termsAccepted, OnAuthResult);
         }
 
         private void SetStatus(string message, Color color)

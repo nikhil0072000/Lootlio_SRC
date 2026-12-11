@@ -13,7 +13,7 @@ namespace Playlio.Profiles
     public sealed class ProfileEditPanel : MonoBehaviour
     {
         private const int SortingOrder = 1002;
-        private const float PreviewSize = 360f;
+        private const float PreviewSize = 260f;
         private const float SwatchSize = 120f;
 
         public event Action Closed;
@@ -27,6 +27,10 @@ namespace Playlio.Profiles
 
         private RectTransform preview;
         private TMP_InputField nameField;
+        private TMP_InputField ageField;
+        private Button genderButton;
+        private TextMeshProUGUI genderLabel;
+        private int genderIndex = -1;       // index into ProfileGender.Values, -1 = not chosen
         private Image[] swatchRings;
         private Button kidsButton;
         private TextMeshProUGUI kidsLabel;
@@ -44,6 +48,7 @@ namespace Playlio.Profiles
             panel.editing = profileOrNull;
             panel.colorIndex = profileOrNull != null ? profileOrNull.colorIndex : NextFreeColor(profileService);
             panel.isKids = profileOrNull != null && profileOrNull.isKids;
+            panel.genderIndex = profileOrNull != null ? Array.IndexOf(ProfileGender.Values, profileOrNull.gender) : -1;
             panel.Build();
             return panel;
         }
@@ -85,6 +90,20 @@ namespace Playlio.Profiles
 
             nameField = CreateInput(content.transform);
             nameField.text = editing != null ? editing.name : string.Empty;
+
+            // Age (4-120) and gender, required by the Lootlio profile API (age drives purchase rules).
+            ageField = CreateInput(content.transform);
+            ageField.contentType = TMP_InputField.ContentType.IntegerNumber;
+            ageField.characterLimit = 3;
+            if (ageField.placeholder is TMP_Text ageHint)
+                ageHint.text = "Age (" + ProfileGender.MinAge + "-" + ProfileGender.MaxAge + ")";
+            ageField.text = editing != null && editing.age > 0 ? editing.age.ToString() : string.Empty;
+            ProfileUi.SetSize(ageField.gameObject, 900f, 110f);
+
+            genderButton = ProfileUi.CreateOutlinedButton(content.transform, string.Empty, out genderLabel);
+            ProfileUi.SetSize(genderButton.gameObject, 900f, 110f);
+            genderButton.onClick.AddListener(NextGender);
+            UpdateGenderLabel();
 
             TextMeshProUGUI colorTitle = ProfileUi.CreateText(content.transform, "Avatar colour", 36, FontStyles.Normal, ProfileUi.TextGrey);
             ProfileUi.SetSize(colorTitle.gameObject, 900f, 50f);
@@ -228,6 +247,21 @@ namespace Playlio.Profiles
             kidsLabel.color = isKids ? Color.white : ProfileUi.TextGrey;
         }
 
+        private void NextGender()
+        {
+            if (busy)
+                return;
+            genderIndex = (genderIndex + 1) % ProfileGender.Values.Length;
+            UpdateGenderLabel();
+        }
+
+        private void UpdateGenderLabel()
+        {
+            bool chosen = genderIndex >= 0 && genderIndex < ProfileGender.Labels.Length;
+            genderLabel.text = chosen ? "GENDER: " + ProfileGender.Labels[genderIndex].ToUpperInvariant() : "GENDER: TAP TO CHOOSE";
+            genderLabel.color = chosen ? Color.white : ProfileUi.TextGrey;
+        }
+
         private void UpdateSwatches()
         {
             for (int i = 0; i < swatchRings.Length; i++)
@@ -244,12 +278,24 @@ namespace Playlio.Profiles
                 SetStatus("Enter a profile name.", ProfileUi.ErrorRed);
                 return;
             }
+            int age;
+            if (!int.TryParse(ageField.text, out age) || !ProfileGender.IsValidAge(age))
+            {
+                SetStatus("Enter an age from " + ProfileGender.MinAge + " to " + ProfileGender.MaxAge + ".", ProfileUi.ErrorRed);
+                return;
+            }
+            if (genderIndex < 0 || genderIndex >= ProfileGender.Values.Length)
+            {
+                SetStatus("Tap GENDER to choose one.", ProfileUi.ErrorRed);
+                return;
+            }
+            string gender = ProfileGender.Values[genderIndex];
 
             SetBusy(true);
             SetStatus("Saving…", ProfileUi.TextGrey);
             if (editing == null)
             {
-                service.Add(name, colorIndex, isKids, OnDone);
+                service.Add(name, colorIndex, isKids, age, gender, OnDone);
             }
             else
             {
@@ -257,6 +303,8 @@ namespace Playlio.Profiles
                 changed.name = name;
                 changed.colorIndex = colorIndex;
                 changed.isKids = isKids;
+                changed.age = age;
+                changed.gender = gender;
                 service.Edit(changed, OnDone);
             }
         }
@@ -299,6 +347,8 @@ namespace Playlio.Profiles
             deleteButton.interactable = !value;
             kidsButton.interactable = !value;
             nameField.interactable = !value;
+            ageField.interactable = !value;
+            genderButton.interactable = !value;
         }
 
         private void SetStatus(string message, Color color)

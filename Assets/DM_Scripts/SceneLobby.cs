@@ -168,6 +168,7 @@ private void Start()
 		MonoSingleton<UIManager>.Instance.SetCoinCurrencyMenuLayer(isPopupOverLayer: false);
 		// The "Lobby" sound connection has no clip (it cut the music dead); keep the one BGM playing.
 		GameMain.EnsureBgmPlaying();
+		Lootlio.LootlioLobbyButtons.Ensure(transform);   // Shop / Ranks / Account buttons (built in code)
 		LoadLevelBallList();
 		yield return null;
 		listObj[(MonoSingleton<PlayerDataManager>.Instance.CurrentLevelNo - 1) / 20].GetComponent<UIEpisodeItemList>().OnPressButton(doNotTween: true);

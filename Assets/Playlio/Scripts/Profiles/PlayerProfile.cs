@@ -4,29 +4,90 @@ using UnityEngine;
 
 namespace Playlio.Profiles
 {
-    /// <summary>One player profile inside an account ("Who's watching?").</summary>
+    /// <summary>
+    /// One player profile inside an account ("Who's watching?").
+    /// Server fields (Lootlio /api/v1/player/profiles): id, displayName (kept here as "name"),
+    /// username, age (4-120, 0 = not set), gender, avatarUrl, region, isActive.
+    /// colorIndex and isKids are local display choices of this game.
+    /// </summary>
     [Serializable]
     public class PlayerProfile
     {
         public string id;
         public string name;
+        public string username;
+        public int age;
+        public string gender;
+        public string avatarUrl;
+        public string region;
+        public bool isActive;
         public int colorIndex;
         public bool isKids;
 
         public PlayerProfile Copy()
         {
-            return new PlayerProfile { id = id, name = name, colorIndex = colorIndex, isKids = isKids };
+            return new PlayerProfile
+            {
+                id = id,
+                name = name,
+                username = username,
+                age = age,
+                gender = gender,
+                avatarUrl = avatarUrl,
+                region = region,
+                isActive = isActive,
+                colorIndex = colorIndex,
+                isKids = isKids,
+            };
+        }
+
+        /// <summary>"11 · Female" style summary for tiles ("" when neither is set).</summary>
+        public string Summary()
+        {
+            string ageText = age > 0 ? age.ToString() : string.Empty;
+            string genderText = ProfileGender.Label(gender);
+            if (ageText.Length > 0 && genderText.Length > 0)
+                return ageText + " · " + genderText;
+            return ageText.Length > 0 ? ageText : genderText;
         }
     }
 
-    /// <summary>Server/mock reply for the profile list: { "players": [ ... ] }.</summary>
+    /// <summary>The gender values the API accepts, with labels for the UI.</summary>
+    public static class ProfileGender
+    {
+        public const int MinAge = 4;
+        public const int MaxAge = 120;
+
+        public static readonly string[] Values = { "female", "male", "non_binary", "other", "prefer_not_to_say" };
+        public static readonly string[] Labels = { "Female", "Male", "Non-binary", "Other", "Prefer not to say" };
+
+        public static bool IsValid(string value)
+        {
+            return Array.IndexOf(Values, value) >= 0;
+        }
+
+        public static string Label(string value)
+        {
+            int index = Array.IndexOf(Values, value);
+            return index >= 0 ? Labels[index] : string.Empty;
+        }
+
+        public static bool IsValidAge(int age)
+        {
+            return age >= MinAge && age <= MaxAge;
+        }
+    }
+
+    /// <summary>Internal reply for the profile list: { "players": [ ... ] } (the API client converts to it).</summary>
     [Serializable]
     public class PlayerProfileList
     {
         public List<PlayerProfile> players = new List<PlayerProfile>();
+        public string activeProfileId;
+        public int maxProfiles;
     }
 
-    /// <summary>Server/mock reply for one profile: { "player": { ... } }.</summary>
+    /// <summary>Internal reply for one profile: { "player": { ... } }.</summary>
     [Serializable]
     public class PlayerProfileEnvelope
     {
