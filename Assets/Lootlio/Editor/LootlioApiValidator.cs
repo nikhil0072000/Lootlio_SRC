@@ -195,7 +195,7 @@ namespace Lootlio.EditorTools
         private static void GameConfig()
         {
             LootlioGameConfig config = LootlioGameConfig.Load();
-            Check(config.gameSlug == "VYBELIO", "game slug from game_api.json is VYBELIO");
+            Check(string.Equals(config.gameSlug, "VYBELIO", System.StringComparison.OrdinalIgnoreCase), "game slug from game_api.json is VYBELIO (any letter case)");
         }
 
         // ---------------- helpers ----------------

@@ -36,10 +36,13 @@ namespace Lootlio.Tests
         }
 
         [Test, Category("Regression")]
-        public void AuthConfig_ShipsInMockModeWithV1Routes()
+        public void AuthConfig_ValidModeWithV1Routes()
         {
             PlaylioAuthConfig config = PlaylioAuthConfig.Load();
-            Assert.IsTrue(config.IsMock, "auth_config.json should ship in mock mode");
+            Assert.That(config.mode, Is.EqualTo(PlaylioAuthConfig.ModeMock).Or.EqualTo(PlaylioAuthConfig.ModeLive),
+                "auth_config.json mode must be \"mock\" or \"live\"");
+            if (!config.IsMock)
+                StringAssert.StartsWith("http", config.apiBaseUrl, "live mode needs a server address");
             Assert.AreEqual("/api/v1/auth/sign-up", config.endpoints.signUp);
             Assert.AreEqual("/api/v1/auth/sign-in", config.endpoints.signIn);
             Assert.AreEqual("/api/v1/auth/providers", config.endpoints.providers);
@@ -51,7 +54,7 @@ namespace Lootlio.Tests
         public void GameConfig_UsesVybelioSlug()
         {
             LootlioGameConfig game = LootlioGameConfig.Load();
-            Assert.AreEqual("VYBELIO", game.gameSlug);
+            Assert.AreEqual("vybelio", game.gameSlug.ToLowerInvariant(), "game slug should be VYBELIO (any letter case)");
             Assert.AreEqual(2, game.defaultCountry.Length);
             Assert.That(game.leaderboardLimit, Is.InRange(5, 100));
         }

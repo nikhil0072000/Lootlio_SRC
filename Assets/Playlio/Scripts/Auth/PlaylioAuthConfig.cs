@@ -109,6 +109,26 @@ namespace Playlio.Auth
             }
         }
 
+        /// <summary>
+        /// Native Google sign-in client IDs (console.cloud.google.com > APIs &amp; Services > Credentials).
+        /// googleWebClientId: the "Web application" client = the server's GOOGLE_CLIENT_ID (the ID token audience).
+        /// googleIosClientId: the "iOS" client for the iPhone bundle ID (iOS builds only).
+        /// </summary>
+        [Serializable]
+        public sealed class SocialSettings
+        {
+            public string googleWebClientId = string.Empty;
+            public string googleIosClientId = string.Empty;
+
+            public bool HasGoogleClient => !string.IsNullOrWhiteSpace(googleWebClientId);
+
+            internal void ApplyDefaults()
+            {
+                googleWebClientId = (googleWebClientId ?? string.Empty).Trim();
+                googleIosClientId = (googleIosClientId ?? string.Empty).Trim();
+            }
+        }
+
         public string mode = ModeMock;
         public string environment = EnvLocal;
         public string apiBaseUrl = string.Empty;
@@ -117,6 +137,7 @@ namespace Playlio.Auth
         public Endpoints endpoints = new Endpoints();
         public MockSettings mock = new MockSettings();
         public ProfileSettings profiles = new ProfileSettings();
+        public SocialSettings social = new SocialSettings();
 
         public bool IsMock => !string.Equals(mode, ModeLive, StringComparison.OrdinalIgnoreCase);
         public bool HasServer => !string.IsNullOrWhiteSpace(apiBaseUrl);
@@ -174,6 +195,9 @@ namespace Playlio.Auth
             if (profiles == null)
                 profiles = new ProfileSettings();
             profiles.ApplyDefaults();
+            if (social == null)
+                social = new SocialSettings();
+            social.ApplyDefaults();
 
 #if !UNITY_EDITOR
             if (!IsMock && apiBaseUrl.StartsWith("http://", StringComparison.OrdinalIgnoreCase))

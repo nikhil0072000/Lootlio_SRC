@@ -1,5 +1,6 @@
 using System;
 using Lootlio.Api;
+using Playlio.Auth.Social;
 using UnityEngine;
 
 namespace Playlio.Auth
@@ -35,8 +36,15 @@ namespace Playlio.Auth
             if (socialTokens == null)
             {
                 PlaylioAuthConfig config = PlaylioAuth.Config;
-                float delay = config != null && config.mock != null ? config.mock.delaySeconds : 0.6f;
-                socialTokens = new MockSocialTokenProvider(IsMock, delay);
+                if (IsMock)
+                {
+                    float delay = config != null && config.mock != null ? config.mock.delaySeconds : 0.6f;
+                    socialTokens = new MockSocialTokenProvider(true, delay);
+                }
+                else
+                {
+                    socialTokens = SocialTokenProviderFactory.CreateLive(config);
+                }
             }
         }
 

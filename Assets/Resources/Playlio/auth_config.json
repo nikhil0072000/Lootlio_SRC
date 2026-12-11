@@ -26,5 +26,9 @@
     "create": "/api/v1/player/profiles",
     "update": "/api/v1/player/profiles/{id}",
     "remove": "/api/v1/player/profiles/{id}"
+  },
+  "social": {
+    "googleWebClientId": "",
+    "googleIosClientId": ""
   }
 }
