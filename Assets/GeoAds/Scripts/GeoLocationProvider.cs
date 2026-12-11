@@ -8,15 +8,17 @@ using UnityEngine.Android;
 namespace GeoAds
 {
     /// <summary>
-    /// Resolves the user's location:
-    /// - Editor OR mock mode: returns Bengaluru (12.9716, 77.5946) deterministically.
-    /// - Device + live mode: Input.location permission flow, then GPS; falls back to
+    /// Resolves the user's location from Resources/GeoAds/location_config.json:
+    /// - "mock": the configured latitude/longitude (customise them for testing).
+    /// - "live" on a device: Input.location permission flow, then GPS; falls back to
     ///   featured ads (no location) after a timeout so the feature always degrades safely.
+    /// - "live" in the Editor: the Editor has no GPS, so the mock values are used (one warning).
     /// </summary>
     public static class GeoLocationProvider
     {
-        public const double MockLatitude = 12.9716;
+        public const double MockLatitude = 12.9716;   // default mock (Bengaluru); the config overrides it
         public const double MockLongitude = 77.5946;
+        private static bool editorLiveWarned;
         private const float MaxWaitSeconds = 12f;
         private const float DesiredAccuracyMeters = 50f;
 #if UNITY_ANDROID
@@ -33,19 +35,36 @@ namespace GeoAds
             public double latitude;
             public double longitude;
             public string error;
+            public bool isMock;
+            public string source;   // "mock: <label>" or "gps"
         }
 
+        /// <summary>Old signature: useMock = true forces the mock location; false follows the config.</summary>
         public static IEnumerator GetLocation(bool useMock, Action<LocationResult> onDone)
         {
-            // 1) Editor or mock: deterministic city center.
-            if (useMock || Application.isEditor)
+            if (useMock)
             {
-                onDone?.Invoke(new LocationResult
+                onDone?.Invoke(MockResult(GeoLocationConfig.Current));
+                return Empty();
+            }
+            return GetLocation(onDone);
+        }
+
+        /// <summary>Location as set in location_config.json. Yields exactly one result, never throws.</summary>
+        public static IEnumerator GetLocation(Action<LocationResult> onDone)
+        {
+            GeoLocationConfig config = GeoLocationConfig.Current;
+
+            // 1) Mock mode, or live mode in the Editor (no GPS there): the configured coordinates.
+            if (!config.IsLive || Application.isEditor)
+            {
+                if (config.IsLive && !editorLiveWarned)
                 {
-                    hasLocation = true,
-                    latitude = MockLatitude,
-                    longitude = MockLongitude,
-                });
+                    editorLiveWarned = true;
+                    Debug.LogWarning("[GeoAds] location mode is \"live\", but the Editor has no GPS - using the mock location ("
+                        + config.mock.label + "). Build to a phone to send the real location.");
+                }
+                onDone?.Invoke(MockResult(config));
                 yield break;
             }
 
@@ -105,7 +124,25 @@ namespace GeoAds
                 hasLocation = info.latitude != 0d || info.longitude != 0d,
                 latitude = info.latitude,
                 longitude = info.longitude,
+                source = "gps",
             });
+        }
+
+        private static LocationResult MockResult(GeoLocationConfig config)
+        {
+            return new LocationResult
+            {
+                hasLocation = true,
+                latitude = config.mock.latitude,
+                longitude = config.mock.longitude,
+                isMock = true,
+                source = "mock: " + config.mock.label,
+            };
+        }
+
+        private static IEnumerator Empty()
+        {
+            yield break;
         }
     }
 }

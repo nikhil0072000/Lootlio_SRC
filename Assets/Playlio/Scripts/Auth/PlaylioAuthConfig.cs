@@ -38,7 +38,7 @@ namespace Playlio.Auth
                 signOut = CleanPath(signOut, DefaultSignOut);
             }
 
-            private static string CleanPath(string value, string fallback)
+            internal static string CleanPath(string value, string fallback)
             {
                 if (string.IsNullOrWhiteSpace(value))
                     return fallback;
@@ -54,12 +54,43 @@ namespace Playlio.Auth
             public bool simulateOffline;
         }
 
+        /// <summary>
+        /// Multiple profiles per account ("Who's watching?"). The routes use "{id}" for the profile id.
+        /// In mock mode profiles live on the device; in live mode they use these server routes.
+        /// </summary>
+        [Serializable]
+        public sealed class ProfileSettings
+        {
+            public const string DefaultList = "/api/mobile/players";
+            public const string DefaultCreate = "/api/mobile/players";
+            public const string DefaultUpdate = "/api/mobile/players/{id}";
+            public const string DefaultRemove = "/api/mobile/players/{id}";
+
+            public bool enabled = true;
+            public int maxProfiles = 5;
+            public bool showPickerOnLaunch = true;
+            public string list = DefaultList;
+            public string create = DefaultCreate;
+            public string update = DefaultUpdate;
+            public string remove = DefaultRemove;
+
+            internal void ApplyDefaults()
+            {
+                maxProfiles = Mathf.Clamp(maxProfiles, 1, 10);
+                list = Endpoints.CleanPath(list, DefaultList);
+                create = Endpoints.CleanPath(create, DefaultCreate);
+                update = Endpoints.CleanPath(update, DefaultUpdate);
+                remove = Endpoints.CleanPath(remove, DefaultRemove);
+            }
+        }
+
         public string mode = ModeMock;
         public string apiBaseUrl = string.Empty;
         public string origin = string.Empty;
         public bool showOnLaunch = true;
         public Endpoints endpoints = new Endpoints();
         public MockSettings mock = new MockSettings();
+        public ProfileSettings profiles = new ProfileSettings();
 
         public bool IsMock => !string.Equals(mode, ModeLive, StringComparison.OrdinalIgnoreCase);
         public bool HasServer => !string.IsNullOrWhiteSpace(apiBaseUrl);
@@ -92,6 +123,9 @@ namespace Playlio.Auth
             config.endpoints.ApplyDefaults();
             if (config.mock == null)
                 config.mock = new MockSettings();
+            if (config.profiles == null)
+                config.profiles = new ProfileSettings();
+            config.profiles.ApplyDefaults();
             return config;
         }
     }
