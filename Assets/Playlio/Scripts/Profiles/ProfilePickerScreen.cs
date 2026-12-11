@@ -1,9 +1,8 @@
 using System;
-using System.Collections;
 using System.Collections.Generic;
+using Playlio.Common;
 using TMPro;
 using UnityEngine;
-using UnityEngine.EventSystems;
 using UnityEngine.UI;
 
 namespace Playlio.Profiles
@@ -18,7 +17,6 @@ namespace Playlio.Profiles
         private const int SortingOrder = 1001;   // above the sign-in screen (1000)
         private const float TileSize = 330f;
         private const float TileHeight = 420f;
-        private static readonly WaitForSecondsRealtime EventSystemCheck = new WaitForSecondsRealtime(0.5f);
 
         public event Action Closed;
 
@@ -36,6 +34,7 @@ namespace Playlio.Profiles
         /// <summary>Creates the picker under parent (a DontDestroyOnLoad object) and loads the profiles.</summary>
         public static ProfilePickerScreen Show(Transform parent, PlaylioProfileService profileService, string defaultName)
         {
+            PlaylioEventSystemGuard.EnsureExists();   // exactly one EventSystem; never a second
             var root = new GameObject("ProfilePickerScreen", typeof(RectTransform));
             root.transform.SetParent(parent, false);
             var screen = root.AddComponent<ProfilePickerScreen>();
@@ -47,30 +46,10 @@ namespace Playlio.Profiles
             return screen;
         }
 
-        private void OnEnable()
-        {
-            StartCoroutine(KeepEventSystem());
-        }
-
         private void OnDestroy()
         {
             if (service != null)
                 service.ProfilesChanged -= Refresh;
-        }
-
-        // The overlay survives scene changes; make sure some EventSystem exists so it stays clickable.
-        private IEnumerator KeepEventSystem()
-        {
-            while (true)
-            {
-                if (EventSystem.current == null)
-                {
-                    var eventSystem = new GameObject("EventSystem (PlaylioProfiles)");
-                    eventSystem.AddComponent<EventSystem>();
-                    eventSystem.AddComponent<StandaloneInputModule>();
-                }
-                yield return EventSystemCheck;
-            }
         }
 
         // ---------------- building ----------------

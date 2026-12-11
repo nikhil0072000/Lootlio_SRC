@@ -1,8 +1,8 @@
 using System;
 using System.Collections;
+using Playlio.Common;
 using TMPro;
 using UnityEngine;
-using UnityEngine.EventSystems;
 using UnityEngine.UI;
 
 namespace Playlio.Auth
@@ -18,7 +18,6 @@ namespace Playlio.Auth
         private const int MaxPasswordLength = 128;  // matches Better Auth maxPasswordLength
         private const float CloseDelaySeconds = 0.8f;
         private static readonly Vector2 ReferenceResolution = new Vector2(1080f, 1920f);
-        private static readonly WaitForSecondsRealtime EventSystemCheck = new WaitForSecondsRealtime(0.5f);
 
         public event Action Closed;
 
@@ -39,6 +38,7 @@ namespace Playlio.Auth
         /// <summary>Creates the overlay under parent (a DontDestroyOnLoad object) and shows it.</summary>
         public static PlaylioAuthScreen Show(Transform parent, PlaylioAuthService authService)
         {
+            PlaylioEventSystemGuard.EnsureExists();   // exactly one EventSystem; never a second
             var root = new GameObject("PlaylioAuthScreen", typeof(RectTransform));
             root.transform.SetParent(parent, false);
             var screen = root.AddComponent<PlaylioAuthScreen>();
@@ -46,26 +46,6 @@ namespace Playlio.Auth
             screen.Build();
             screen.SetMode(false);
             return screen;
-        }
-
-        private void OnEnable()
-        {
-            StartCoroutine(KeepEventSystem());
-        }
-
-        // The overlay survives scene changes; make sure some EventSystem exists so it stays clickable.
-        private IEnumerator KeepEventSystem()
-        {
-            while (true)
-            {
-                if (EventSystem.current == null)
-                {
-                    var eventSystem = new GameObject("EventSystem (PlaylioAuth)");
-                    eventSystem.AddComponent<EventSystem>();
-                    eventSystem.AddComponent<StandaloneInputModule>();
-                }
-                yield return EventSystemCheck;
-            }
         }
 
         // ---------------- UI building ----------------
@@ -90,7 +70,7 @@ namespace Playlio.Auth
 
             RectTransform panel = CreatePanel(transform);
 
-            TextMeshProUGUI title = CreateText(panel, "Playlio", 96, FontStyles.Bold, PlaylioNeonPalette.Cyan);
+            TextMeshProUGUI title = CreateText(panel, "VYBELIO", 96, FontStyles.Bold, PlaylioNeonPalette.Cyan);
             SetHeight(title.gameObject, 130);
 
             if (service != null && service.IsMock)
@@ -274,7 +254,7 @@ namespace Playlio.Auth
             StyleButton(primaryButton, primaryLabel,
                 signUp ? PlaylioNeonPalette.Magenta : PlaylioNeonPalette.Cyan, PlaylioNeonPalette.Canvas);
 
-            SetStatus(signUp ? "Create your Playlio account." : "Welcome to Playlio", PlaylioNeonPalette.TextSecondary);
+            SetStatus(signUp ? "Create your VYBELIO account." : "Welcome to VYBELIO", PlaylioNeonPalette.TextSecondary);
         }
 
         private void Submit()
