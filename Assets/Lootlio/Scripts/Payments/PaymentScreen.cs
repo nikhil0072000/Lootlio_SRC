@@ -1,7 +1,7 @@
 using System.Collections.Generic;
 using Lootlio.Api;
-using Lootlio.Theme;
 using Playlio.Auth;
+using Playlio.Common;
 using Playlio.Profiles;
 using TMPro;
 using UnityEngine;
@@ -13,61 +13,74 @@ namespace Lootlio.Payments
     /// Checkout page: the item, the payment methods the server allows for this platform / country
     /// (Xsolla, Google Pay, Apple Pay, ...), the tax quote (subtotal, tax, total, rule applied) and Pay.
     /// Pay opens the secure payment page in the browser, then waits for the server to confirm.
+    /// The look and every position come from Assets/Resources/UI/CheckoutScreen.prefab.
     /// </summary>
     public sealed class PaymentScreen : MonoBehaviour
     {
-        private const int SortingOrder = 1200;
+        public const string PrefabPath = "UI/CheckoutScreen";
+        private const string Rupee = "₹";
+
+        [SerializeField] private TMP_Text titleLabel;
+        [SerializeField] private TMP_Text subtitleLabel;
+        [SerializeField] private TMP_Text quoteLabel;
+        [SerializeField] private TMP_Text statusLabel;
+        [SerializeField] private Button payButton;
+        [SerializeField] private TMP_Text payLabel;
+        [SerializeField] private Button closeButton;
+
+        [Header("Payment methods (copied once per method)")]
+        [SerializeField] private RectTransform routeRow;
+        [Tooltip("Look of a payment method that is not chosen. Keep it switched off.")]
+        [SerializeField] private Button routeTemplate;
+        [Tooltip("Look of the chosen payment method. Keep it switched off.")]
+        [SerializeField] private Button routeSelectedTemplate;
 
         private ShopItemDto item;
         private string route;
         private bool busy;
-        private RectTransform routeRow;
         private readonly List<Button> routeButtons = new List<Button>();
-        private readonly List<string> routes = new List<string>();
-        private TextMeshProUGUI quoteLabel;
-        private TextMeshProUGUI statusLabel;
-        private Button payButton;
         private int quoteVersion;
 
+        /// <summary>Opens the checkout for an item. Null if the prefab is missing.</summary>
         public static PaymentScreen Show(ShopItemDto shopItem)
         {
-            var go = new GameObject("PaymentScreen", typeof(RectTransform));
-            DontDestroyOnLoad(go);
-            var screen = go.AddComponent<PaymentScreen>();
+            var prefab = Resources.Load<PaymentScreen>(PrefabPath);
+            if (prefab == null)
+            {
+                Debug.LogError("[Lootlio] Assets/Resources/" + PrefabPath + ".prefab is missing. Run Tools > Lootlio > Create Editable UI Prefabs.");
+                return null;
+            }
+            PlaylioEventSystemGuard.EnsureExists();
+            PaymentScreen screen = Instantiate(prefab);
+            screen.name = "PaymentScreen";
+            DontDestroyOnLoad(screen.gameObject);
             screen.item = shopItem;
-            screen.Build();
+            screen.Fill();
             screen.RequestQuote();
             return screen;
         }
 
-        private void Build()
+        private void Awake()
         {
-            RectTransform body = NeonLayout.CreateScreen(gameObject, SortingOrder, "Checkout", Close);
-
-            Color start;
-            Color end;
-            PlaylioNeonPalette.Gradient(item.accentTheme, out start, out end);
-            RectTransform card = NeonLayout.CreateCard(body, start, 170f);
-            TextMeshProUGUI title = NeonLabelStyler.Create(card, "<b>" + item.title + "</b>\n<size=70%><color=#B7C1D6>"
-                + (item.subtitle ?? string.Empty) + "</color></size>", 42f, PlaylioNeonPalette.TextPrimary);
-            NeonLayout.Stretch(title.rectTransform, 24f, 24f, 10f, 10f);
-
-            TextMeshProUGUI methods = NeonLabelStyler.Create(body, "Payment method", 36f, PlaylioNeonPalette.TextSecondary);
-            NeonLayout.SetHeight(methods.gameObject, 56f);
-            routeRow = NeonLayout.CreateRow(body, 100f, 12f);
-
-            quoteLabel = NeonLabelStyler.Create(body, string.Empty, 38f, PlaylioNeonPalette.TextPrimary, false, TextAlignmentOptions.TopLeft);
-            NeonLayout.SetHeight(quoteLabel.gameObject, 330f);
-
-            payButton = NeonButtonStyler.Create(body, "Pay", PlaylioNeonPalette.Lime, PlaylioNeonPalette.Cyan, PlaylioNeonPalette.Canvas, 130f, 46f);
             payButton.onClick.AddListener(Pay);
+            closeButton.onClick.AddListener(Close);
+        }
+
+        private void Fill()
+        {
+            routeTemplate.gameObject.SetActive(false);
+            routeSelectedTemplate.gameObject.SetActive(false);
+            titleLabel.text = item.title;
+            subtitleLabel.text = item.subtitle ?? string.Empty;
             payButton.interactable = false;
+            SetStatus(LootlioHttp.IsLive ? string.Empty : "Mock mode: nothing will be charged.", PlaylioNeonPalette.Orange);
+        }
 
-            statusLabel = NeonLabelStyler.Create(body, string.Empty, 36f, PlaylioNeonPalette.TextSecondary);
-            NeonLayout.SetHeight(statusLabel.gameObject, 150f);
-
-            if (!LootlioHttp.IsLive)
-                SetStatus("Mock mode: nothing will be charged.", PlaylioNeonPalette.Orange);
+        /// <summary>Writes "Rs " when the label's font has no rupee sign (it would show as an empty box).</summary>
+        private string Readable(string price)
+        {
+            bool missing = quoteLabel.font != null && !quoteLabel.font.HasCharacter(Rupee[0], true, true);
+            return missing ? price.Replace(Rupee, "Rs ") : price;
         }
 
         private void RequestQuote()
@@ -113,52 +126,45 @@ namespace Lootlio.Payments
             {
                 string taxName = string.IsNullOrEmpty(tax.taxName) ? "Tax" : tax.taxName;
                 string rate = tax.RatePercent > 0 ? " (" + tax.RatePercent.ToString("0.##") + "%)" : string.Empty;
-                quoteLabel.text =
+                quoteLabel.text = Readable(
                     "Price:  " + LootlioJson.FormatMinor(tax.Subtotal, currency) + "\n"
                     + taxName + rate + ":  " + LootlioJson.FormatMinor(tax.Tax, currency) + "\n"
                     + "<b><color=#9EF01A>Total:  " + LootlioJson.FormatMinor(tax.Total, currency) + "</color></b>\n"
                     + "<size=70%><color=#B7C1D6>" + (compliance.complianceRuleApplied ?? string.Empty)
-                    + (string.IsNullOrEmpty(tax.jurisdiction) ? string.Empty : "  ·  " + tax.jurisdiction) + "</color></size>";
+                    + (string.IsNullOrEmpty(tax.jurisdiction) ? string.Empty : "  ·  " + tax.jurisdiction) + "</color></size>");
             }
             else
             {
-                quoteLabel.text = "Total:  " + item.DisplayPrice + "\n<size=70%><color=#B7C1D6>Tax is added at payment if it applies.</color></size>";
+                quoteLabel.text = "Total:  " + Readable(item.DisplayPrice) + "\n<size=70%><color=#B7C1D6>Tax is added at payment if it applies.</color></size>";
             }
 
             bool blocked = compliance.parentalConsentRequired || (!LootlioHttp.IsLive && IsMinorProfile());
             if (compliance.parentalConsentRequired)
                 SetStatus("A parent or guardian must approve purchases for this profile.", PlaylioNeonPalette.Orange);
             payButton.interactable = !busy && !blocked && !string.IsNullOrEmpty(route);
-            NeonButtonStyler.SetLabel(payButton, route != null ? "Pay with " + PaymentService.RouteLabel(route) : "No payment method available");
+            payLabel.text = route != null ? "Pay with " + PaymentService.RouteLabel(route) : "No payment method available";
         }
 
         private void BuildRouteButtons(List<string> allowed)
         {
-            bool same = allowed.Count == routes.Count;
-            for (int i = 0; same && i < allowed.Count; i++)
-                same = allowed[i] == routes[i];
-            if (!same)
+            foreach (Button old in routeButtons)
             {
-                NeonLayout.DestroyChildren(routeRow);
-                routeButtons.Clear();
-                routes.Clear();
-                foreach (string name in allowed)
-                {
-                    string target = name;
-                    Button button = NeonButtonStyler.Create(routeRow, PaymentService.RouteLabel(name), PlaylioNeonPalette.Cyan,
-                        PlaylioNeonPalette.Violet, PlaylioNeonPalette.Canvas, 100f, 30f);
-                    button.onClick.AddListener(() => PickRoute(target));
-                    routeButtons.Add(button);
-                    routes.Add(name);
-                }
+                old.gameObject.SetActive(false);   // leaves the row now; Destroy waits for the end of the frame
+                Destroy(old.gameObject);
             }
-            for (int i = 0; i < routeButtons.Count; i++)
+            routeButtons.Clear();
+            foreach (string name in allowed)
             {
-                if (routes[i] == route)
-                    NeonButtonStyler.Apply(routeButtons[i], PlaylioNeonPalette.Cyan, PlaylioNeonPalette.Violet, PlaylioNeonPalette.Canvas);
-                else
-                    NeonButtonStyler.ApplyFlat(routeButtons[i], PlaylioNeonPalette.TextSecondary);
-                routeButtons[i].interactable = !busy;
+                string target = name;
+                Button button = Instantiate(name == route ? routeSelectedTemplate : routeTemplate, routeRow, false);
+                button.name = "Method " + name;
+                TMP_Text label = button.GetComponentInChildren<TMP_Text>(true);
+                if (label != null)
+                    label.text = PaymentService.RouteLabel(name);
+                button.onClick.AddListener(() => PickRoute(target));
+                button.interactable = !busy;
+                button.gameObject.SetActive(true);
+                routeButtons.Add(button);
             }
         }
 

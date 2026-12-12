@@ -1,64 +1,56 @@
 using Lootlio.Leaderboard;
-using Lootlio.Shop;
-using Lootlio.Theme;
 using Playlio.Auth;
+using TMPro;
 using UnityEngine;
 using UnityEngine.UI;
 
 namespace Lootlio
 {
     /// <summary>
-    /// Three small neon buttons on the right edge of the lobby: Shop, Ranks (leaderboard), Account
-    /// (sign in, or switch profile when signed in). Built in code; SceneLobby calls Ensure once per show.
+    /// The Sign in, Shop and Ranks tabs on the menu and level list screens.
+    /// The look and every position come from Assets/Resources/UI/LobbyButtons.prefab: open it and
+    /// drag a tab to move it. SceneLobby calls Ensure once per show.
     /// </summary>
     public sealed class LootlioLobbyButtons : MonoBehaviour
     {
+        public const string PrefabPath = "UI/LobbyButtons";
         private const string ObjectName = "LootlioLobbyButtons";
-        private const int SortingOrder = 50;   // above the lobby, below every Lootlio / Playlio screen
 
-        private Button accountButton;
+        [SerializeField] private Canvas canvas;
+        [SerializeField] private Button accountButton;
+        [SerializeField] private TMP_Text accountLabel;
+        [SerializeField] private Button shopButton;
+        [SerializeField] private Button ranksButton;
 
-        /// <summary>Adds the buttons under parent (once). They hide and show with the lobby.</summary>
+        [Header("Level list screen")]
+        [Tooltip("The object that holds the three tabs.")]
+        [SerializeField] private RectTransform tabs;
+        [Tooltip("On the level list screen the tabs move to this object's position and size.")]
+        [SerializeField] private RectTransform levelListPosition;
+
+        /// <summary>Adds the tabs under parent (once). They hide and show with the lobby.</summary>
         public static void Ensure(Transform parent)
         {
             if (parent == null || parent.Find(ObjectName) != null)
                 return;
-            var go = new GameObject(ObjectName, typeof(RectTransform));
-            go.transform.SetParent(parent, false);
-            go.AddComponent<LootlioLobbyButtons>().Build();
+            var prefab = Resources.Load<LootlioLobbyButtons>(PrefabPath);
+            if (prefab == null)
+            {
+                Debug.LogError("[Lootlio] Assets/Resources/" + PrefabPath + ".prefab is missing. Run Tools > Lootlio > Create Editable UI Prefabs.");
+                return;
+            }
+            LootlioLobbyButtons buttons = Instantiate(prefab, parent, false);
+            buttons.name = ObjectName;
+            buttons.UseLobbyCamera(parent);
+            buttons.PlaceForScreen();
         }
 
-        private void Build()
+        private void Awake()
         {
             Playlio.Common.PlaylioEventSystemGuard.EnsureExists();
-            var canvas = gameObject.AddComponent<Canvas>();
-            canvas.renderMode = RenderMode.ScreenSpaceOverlay;
-            canvas.overrideSorting = true;
-            canvas.sortingOrder = SortingOrder;
-            var scaler = gameObject.AddComponent<CanvasScaler>();
-            scaler.uiScaleMode = CanvasScaler.ScaleMode.ScaleWithScreenSize;
-            scaler.referenceResolution = new Vector2(1080f, 1920f);
-            scaler.matchWidthOrHeight = 0.5f;
-            gameObject.AddComponent<GraphicRaycaster>();
-
-            RectTransform safe = NeonLayout.CreateSafeArea(transform);
-            RectTransform column = NeonLayout.CreateVertical(safe, "Column", 18f, new RectOffset());
-            column.anchorMin = column.anchorMax = new Vector2(1f, 0.5f);
-            column.pivot = new Vector2(1f, 0.5f);
-            column.sizeDelta = new Vector2(230f, 390f);
-            column.anchoredPosition = new Vector2(-20f, 0f);
-
-            Button shop = NeonButtonStyler.Create(column, "Shop", PlaylioNeonPalette.Magenta, PlaylioNeonPalette.Violet,
-                PlaylioNeonPalette.TextPrimary, 110f, 38f);
-            shop.onClick.AddListener(() => ShopScreen.Show());
-
-            Button ranks = NeonButtonStyler.Create(column, "Ranks", PlaylioNeonPalette.Cyan, PlaylioNeonPalette.Violet,
-                PlaylioNeonPalette.Canvas, 110f, 38f);
-            ranks.onClick.AddListener(() => LeaderboardScreen.Show());
-
-            accountButton = NeonButtonStyler.Create(column, "Account", PlaylioNeonPalette.Lime, PlaylioNeonPalette.Cyan,
-                PlaylioNeonPalette.Canvas, 110f, 38f);
             accountButton.onClick.AddListener(OpenAccount);
+            shopButton.onClick.AddListener(OpenShop);
+            ranksButton.onClick.AddListener(OpenRanks);
             RefreshAccountLabel();
 
             if (PlaylioAuth.Service != null)
@@ -77,12 +69,51 @@ namespace Lootlio
             }
         }
 
+        /// <summary>Draws with the lobby's own camera, so the game's popups (the shop too) open on top of the tabs.</summary>
+        private void UseLobbyCamera(Transform lobby)
+        {
+            foreach (GameObject root in lobby.gameObject.scene.GetRootGameObjects())
+            {
+                foreach (Canvas other in root.GetComponentsInChildren<Canvas>(true))
+                {
+                    if (other == canvas || other.worldCamera == null || other.renderMode != RenderMode.ScreenSpaceCamera)
+                        continue;
+                    canvas.renderMode = RenderMode.ScreenSpaceCamera;
+                    canvas.worldCamera = other.worldCamera;
+                    canvas.planeDistance = other.planeDistance;
+                    return;
+                }
+            }
+        }
+
+        private void PlaceForScreen()
+        {
+            if (tabs == null || levelListPosition == null
+                || MonoSingleton<SceneControlManager>.Instance.CurrentSceneType != SceneType.Lobby)
+                return;
+            tabs.anchorMin = levelListPosition.anchorMin;
+            tabs.anchorMax = levelListPosition.anchorMax;
+            tabs.pivot = levelListPosition.pivot;
+            tabs.anchoredPosition = levelListPosition.anchoredPosition;
+            tabs.localScale = levelListPosition.localScale;
+        }
+
         private void RefreshAccountLabel()
         {
-            if (accountButton == null)
+            if (accountLabel == null)
                 return;
             bool signedIn = PlaylioAuth.Service != null && PlaylioAuth.Service.IsSignedIn;
-            NeonButtonStyler.SetLabel(accountButton, signedIn ? "Profiles" : "Sign in");
+            accountLabel.text = signedIn ? "Profiles" : "Sign in";
+        }
+
+        private static void OpenShop()
+        {
+            MonoSingleton<PopupManager>.Instance.Open(PopupType.PopupShopCoin);
+        }
+
+        private static void OpenRanks()
+        {
+            LeaderboardScreen.Show();
         }
 
         private static void OpenAccount()

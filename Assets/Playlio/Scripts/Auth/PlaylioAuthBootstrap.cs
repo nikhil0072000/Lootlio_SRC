@@ -81,6 +81,11 @@ namespace Playlio.Auth
             if (Service == null || root == null || !Service.IsConfigured)
                 return null;
             PlaylioAuthScreen screen = PlaylioAuthScreen.Show(root, Service);
+            if (screen == null)
+            {
+                PlaylioProfiles.OpenAfterSignIn();   // prefab missing: the player can still play as guest
+                return null;
+            }
             screen.Closed += PlaylioProfiles.OpenAfterSignIn;
             return screen;
         }
