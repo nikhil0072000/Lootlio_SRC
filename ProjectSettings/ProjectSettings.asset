@@ -839,11 +839,11 @@ PlayerSettings:
   webWasm2023: 0
   webEnableSubmoduleStrippingCompatibility: 0
   scriptingDefineSymbols:
-    Android: 
-    Standalone: 
+    Android: FACEBOOK_SDK
+    Standalone: FACEBOOK_SDK
     WebGL: 
     Windows Store Apps: 
-    iPhone: ENABLE_ANTI_CHEAT
+    iPhone: ENABLE_ANTI_CHEAT;FACEBOOK_SDK
   additionalCompilerArguments:
     Standalone: []
   platformArchitecture: {}

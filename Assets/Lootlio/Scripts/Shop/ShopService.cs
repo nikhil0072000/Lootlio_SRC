@@ -38,7 +38,7 @@ namespace Lootlio.Shop
                     return;
                 }
                 ShopItemsResponse reply = LootlioJson.TryParseData<ShopItemsResponse>(result.text);
-                done?.Invoke(reply != null ? reply.items ?? new List<ShopItemDto>() : null,
+                done?.Invoke(reply != null ? BoosterCatalog.WithMissingBoosters(reply.items, category) : null,
                     reply != null ? null : "The shop reply could not be read.");
             }));
         }
@@ -99,14 +99,32 @@ namespace Lootlio.Shop
             return true;
         }
 
+        /// <summary>
+        /// CanBuy, plus for boosters: the server must sell it (it has an id) and the game must know what to give
+        /// for its SKU, so nobody pays for something they would not receive.
+        /// </summary>
+        public static bool CanBuyNow(ShopItemDto item, out string reason)
+        {
+            if (!CanBuy(item, out reason))
+                return false;
+            Booster.BoosterType type;
+            int amount;
+            if (item.category == BoosterCatalog.Category
+                && (string.IsNullOrEmpty(item.id) || !BoosterCatalog.TryParse(item.sku, out type, out amount)))
+            {
+                reason = "This booster is coming soon.";
+                return false;
+            }
+            return true;
+        }
+
         // ---------------- mock catalogue ----------------
 
         private static List<ShopItemDto> MockItems(string category)
         {
-            var all = new List<ShopItemDto>
+            List<ShopItemDto> all = BoosterCatalog.MockItems();
+            all.AddRange(new[]
             {
-                Mock("mock-boost-hammer", "booster", "Neon Hammer x3", "Smash any tile", 4900, "cyan"),
-                Mock("mock-boost-shuffle", "booster", "Shuffle Storm x5", "Mix the board", 7900, "violet"),
                 Mock("mock-avatar-orca", "avatar", "Glow Orca Avatar", "Animated profile picture", 9900, "magenta"),
                 Mock("mock-avatar-jelly", "avatar", "Jelly Pulse Avatar", "Rare", 14900, "lime"),
                 Mock("mock-gift-pack", "gift", "Gift: Booster Pack", "Send to a friend's profile", 9900, "orange"),
@@ -114,7 +132,7 @@ namespace Lootlio.Shop
                 Mock("mock-game-runner", "game", "Neon Runner (full game)", "Another game from us", 19900, "cyan"),
                 Mock("mock-digital-wall", "digital_product", "Ocean Wallpaper Pack", "Phone wallpapers", 2900, "violet"),
                 Mock("mock-bundle-starter", "bundle", "Starter Bundle", "Boosters + avatar", 24900, "magenta"),
-            };
+            });
             if (string.IsNullOrEmpty(category) || category == ShopCategories.All)
                 return all;
             return all.FindAll(i => i.category == category);

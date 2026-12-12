@@ -1,0 +1,11 @@
+{
+  "note": "Shop items for the server team. Keep each sku exactly as written: the game reads the booster and the amount from it. Prices are suggestions in minor units (4900 = INR 49.00). Link each item to an Xsolla SKU.",
+  "gameSlug": "vybelio",
+  "items": [
+    { "sku": "vybelio_booster_hammer_3", "category": "booster", "title": "Magic Hammer x3", "subtitle": "Smash any tile", "displayPriceMinor": 4900, "displayCurrency": "INR", "isPhysical": false, "accentTheme": "cyan" },
+    { "sku": "vybelio_booster_candy_3", "category": "booster", "title": "Candy Bomb x3", "subtitle": "A big blast", "displayPriceMinor": 7900, "displayCurrency": "INR", "isPhysical": false, "accentTheme": "magenta" },
+    { "sku": "vybelio_booster_shuffle_3", "category": "booster", "title": "Shuffle x3", "subtitle": "Mix the board", "displayPriceMinor": 4900, "displayCurrency": "INR", "isPhysical": false, "accentTheme": "violet" },
+    { "sku": "vybelio_booster_hbomb_3", "category": "booster", "title": "H Bomb x3", "subtitle": "Clear a row", "displayPriceMinor": 5900, "displayCurrency": "INR", "isPhysical": false, "accentTheme": "lime" },
+    { "sku": "vybelio_booster_vbomb_3", "category": "booster", "title": "V Bomb x3", "subtitle": "Clear a column", "displayPriceMinor": 5900, "displayCurrency": "INR", "isPhysical": false, "accentTheme": "orange" }
+  ]
+}

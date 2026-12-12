@@ -25,6 +25,7 @@ namespace Lootlio.Shop
         private TextMeshProUGUI statusLabel;
         private int categoryIndex;
         private int requestVersion;
+        private string notice;
         private HashSet<string> owned = new HashSet<string>();
 
         public static ShopScreen Show()
@@ -36,11 +37,20 @@ namespace Lootlio.Shop
             open = go.AddComponent<ShopScreen>();
             open.Build();
             open.Reload();
+            BoosterPurchases.Default.BoostersAdded += open.OnBoostersAdded;
+            BoosterPurchases.Default.Recheck();   // payments confirmed after the player left
             return open;
+        }
+
+        private void OnBoostersAdded(Booster.BoosterType type, int amount)
+        {
+            notice = "+" + amount + " " + BoosterCatalog.Name(type) + " added to your boosters";
+            Reload();
         }
 
         private void OnDestroy()
         {
+            BoosterPurchases.Default.BoostersAdded -= OnBoostersAdded;
             if (open == this)
                 open = null;
         }
@@ -98,8 +108,13 @@ namespace Lootlio.Shop
                         statusLabel.text = error;
                         return;
                     }
-                    statusLabel.text = items.Count == 0 ? "Nothing here yet."
+                    bool hasNotice = !string.IsNullOrEmpty(notice);
+                    if (hasNotice)
+                        statusLabel.color = PlaylioNeonPalette.Lime;
+                    statusLabel.text = hasNotice ? notice
+                        : items.Count == 0 ? "Nothing here yet."
                         : LootlioHttp.IsLive ? "Prices for " + ShopService.Country() : "Mock shop (no server) - nothing is charged";
+                    notice = null;
                     foreach (ShopItemDto item in items)
                         CreateCard(item);
                 });
@@ -123,6 +138,10 @@ namespace Lootlio.Shop
             layout.childForceExpandHeight = true;
 
             string category = CategoryLabel(item.category);
+            Booster.BoosterType boosterType;
+            int boosterAmount;
+            if (BoosterCatalog.TryParse(item.sku, out boosterType, out boosterAmount))
+                category = "You have " + (int)MonoSingleton<PlayerDataManager>.Instance.BoosterCount[(int)boosterType];
             TextMeshProUGUI info = NeonLabelStyler.Create(card,
                 "<b>" + item.title + "</b>\n<size=70%><color=#B7C1D6>" + category
                 + (string.IsNullOrEmpty(item.subtitle) ? string.Empty : "  ·  " + item.subtitle) + "</color></size>",
@@ -130,7 +149,7 @@ namespace Lootlio.Shop
             info.gameObject.AddComponent<LayoutElement>().flexibleWidth = 1f;
 
             string reason;
-            bool canBuy = ShopService.CanBuy(item, out reason);
+            bool canBuy = ShopService.CanBuyNow(item, out reason);
             bool isOwned = owned.Contains(item.id) && item.category != "booster";
             string caption = isOwned ? "Owned" : canBuy ? item.DisplayPrice : "Soon";
             Button buy = NeonButtonStyler.Create(card, caption, start, end, PlaylioNeonPalette.Canvas, 110f, 36f);

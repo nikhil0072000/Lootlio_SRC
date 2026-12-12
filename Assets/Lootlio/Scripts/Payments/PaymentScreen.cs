@@ -188,14 +188,6 @@ namespace Lootlio.Payments
                     return;
                 }
 
-                if (!string.IsNullOrEmpty(checkout.paymentUrl))
-                {
-                    if (checkout.paymentUrl.StartsWith("https://", System.StringComparison.OrdinalIgnoreCase))
-                        Application.OpenURL(checkout.paymentUrl);
-                    else
-                        Debug.LogWarning("[Lootlio] payment page is not https - not opened.");
-                }
-
                 if (string.IsNullOrEmpty(checkout.purchaseId))
                 {
                     SetBusy(false);
@@ -203,8 +195,40 @@ namespace Lootlio.Payments
                     return;
                 }
 
+                // Saved before the page opens, so a late payment still gives the boosters.
+                BoosterPurchases.Default.Record(checkout.purchaseId, item.sku);
+                if (string.IsNullOrEmpty(checkout.paymentUrl))
+                {
+                    WaitForPayment(checkout.purchaseId);
+                    return;
+                }
+
+                SetStatus("Your payment page is ready.", PlaylioNeonPalette.Cyan);
+                PaymentPageOpener.Open(checkout.paymentUrl, opened =>
+                {
+                    if (opened)
+                    {
+                        WaitForPayment(checkout.purchaseId);
+                        return;
+                    }
+                    if (this == null)
+                        return;
+                    SetBusy(false);
+                    SetStatus("The payment page was not opened. You were not charged.", PlaylioNeonPalette.Orange);
+                });
+            });
+        }
+
+        private void WaitForPayment(string purchaseId)
+        {
+            if (this != null)
                 SetStatus("Waiting for payment confirmation…\nFinish paying on the page that opened, then come back.", PlaylioNeonPalette.Cyan);
-                PaymentService.WaitForResult(checkout.purchaseId, OnVerified);
+            PaymentService.WaitForResult(purchaseId, (result, error) =>
+            {
+                // Also when this screen was closed: the player has paid.
+                if (result != null)
+                    BoosterPurchases.Default.Settle(purchaseId, result.status);
+                OnVerified(result, error);
             });
         }
 
@@ -221,7 +245,7 @@ namespace Lootlio.Payments
             switch (result.status)
             {
                 case "fulfilled":
-                    SetStatus("Purchase complete! " + item.title + " is yours." + (string.IsNullOrEmpty(result.orderNumber) ? string.Empty : "\nOrder " + result.orderNumber), PlaylioNeonPalette.Lime);
+                    SetStatus("Purchase complete! " + item.title + (IsBooster() ? " was added to your boosters." : " is yours.") + (string.IsNullOrEmpty(result.orderNumber) ? string.Empty : "\nOrder " + result.orderNumber), PlaylioNeonPalette.Lime);
                     payButton.interactable = false;
                     break;
                 case "canceled":
@@ -234,6 +258,13 @@ namespace Lootlio.Payments
                     SetStatus("The payment failed. You were not charged.", PlaylioNeonPalette.Red);
                     break;
             }
+        }
+
+        private bool IsBooster()
+        {
+            Booster.BoosterType type;
+            int amount;
+            return Lootlio.Shop.BoosterCatalog.TryParse(item.sku, out type, out amount);
         }
 
         private static bool IsMinorProfile()

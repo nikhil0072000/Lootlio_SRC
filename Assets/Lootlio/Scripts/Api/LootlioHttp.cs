@@ -12,7 +12,7 @@ namespace Lootlio.Api
     /// <summary>
     /// The one HTTP helper every Lootlio feature uses (auth, profiles, location, shop, payments, scores,
     /// leaderboards). Adds the common headers from the API doc:
-    ///   Authorization: Bearer &lt;token&gt; (when signed in), X-Lootlio-Platform: ios|android,
+    ///   Authorization: Bearer &lt;token&gt; (when signed in), X-Lootlio-Platform: web|ios|android,
     ///   X-Country (optional hint), Content-Type / Accept: application/json.
     /// HTTP 429 is retried once after Retry-After (capped). Tokens are never logged.
     /// Base URL and mock/live mode come from Assets/Resources/Playlio/auth_config.json.
@@ -45,12 +45,17 @@ namespace Lootlio.Api
             }
         }
 
-        /// <summary>"ios" or "android" (the Editor reports the active build target; Android by default).</summary>
+        /// <summary>
+        /// "web", "ios" or "android" (the Editor reports the active build target; Android by default).
+        /// The server opens checkout only for "web".
+        /// </summary>
         public static string PlatformKey
         {
             get
             {
-#if UNITY_IOS
+#if UNITY_WEBGL
+                return "web";
+#elif UNITY_IOS
                 return "ios";
 #else
                 return "android";

@@ -54,6 +54,14 @@ namespace Lootlio.Payments
             LootlioRunner.Run(VerifyLoop(purchaseId, done));
         }
 
+        /// <summary>One verify call; done(null) when the server could not be asked.</summary>
+        public static void VerifyOnce(string purchaseId, Action<VerifyResponse> done)
+        {
+            string body = LootlioJson.ToJson(new VerifyRequest { purchaseId = purchaseId });
+            LootlioRunner.Run(LootlioHttp.Send("POST", VerifyRoute, body, true, result =>
+                done?.Invoke(result.success ? LootlioJson.TryParseData<VerifyResponse>(result.text) : null)));
+        }
+
         private static void Send(ShopItemDto item, string route, bool quoteOnly, Action<CheckoutResponse, string> done)
         {
             if (!LootlioHttp.IsLive)
@@ -97,7 +105,9 @@ namespace Lootlio.Payments
             if (result.errorCode == "parental_consent_required")
                 return "A parent or guardian must approve purchases for this profile.";
             if (result.statusCode == 503)
-                return "Buying in the app is not open yet on phones. Please try again later.";
+                return LootlioHttp.PlatformKey == "web"
+                    ? "This item cannot be bought yet. Please try again later."
+                    : "Buying in the app is not open yet on phones. Please try again later.";
             return LootlioApiError.Friendly(result.errorCode, result.statusCode, result.errorMessage);
         }
 

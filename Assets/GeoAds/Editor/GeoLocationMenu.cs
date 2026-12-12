@@ -26,14 +26,14 @@ namespace GeoAds.Editor
         [MenuItem(MockItem, true)]
         private static bool UseMockCheck()
         {
-            Menu.SetChecked(MockItem, !GeoLocationConfig.Current.IsLive);
+            UnityEditor.Menu.SetChecked(MockItem, !GeoLocationConfig.Current.IsLive);
             return true;
         }
 
         [MenuItem(LiveItem, true)]
         private static bool UseLiveCheck()
         {
-            Menu.SetChecked(LiveItem, GeoLocationConfig.Current.IsLive);
+            UnityEditor.Menu.SetChecked(LiveItem, GeoLocationConfig.Current.IsLive);
             return true;
         }
 

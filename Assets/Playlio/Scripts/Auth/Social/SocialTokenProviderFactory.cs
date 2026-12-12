@@ -1,6 +1,6 @@
 namespace Playlio.Auth.Social
 {
-    /// <summary>Builds the live-mode social token source: native Google bridge + Facebook SDK.</summary>
+    /// <summary>Builds the live-mode social token source: Google (native bridge, or the browser on WebGL) + Facebook SDK.</summary>
     public static class SocialTokenProviderFactory
     {
         public static CompositeSocialTokenProvider CreateLive(PlaylioAuthConfig config)
@@ -10,8 +10,17 @@ namespace Playlio.Auth.Social
             string iosClientId = social != null ? social.googleIosClientId : string.Empty;
 
             return new CompositeSocialTokenProvider()
-                .Add(SocialProviders.Google, new GoogleNativeTokenProvider(webClientId, iosClientId))
+                .Add(SocialProviders.Google, CreateGoogle(webClientId, iosClientId))
                 .Add(SocialProviders.Facebook, new FacebookTokenProvider());
+        }
+
+        private static ISocialTokenProvider CreateGoogle(string webClientId, string iosClientId)
+        {
+#if UNITY_WEBGL && !UNITY_EDITOR
+            return new GoogleWebTokenProvider(webClientId);
+#else
+            return new GoogleNativeTokenProvider(webClientId, iosClientId);
+#endif
         }
     }
 }
